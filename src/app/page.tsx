@@ -19,6 +19,7 @@ import NetWorthChart from "@/components/net-worth-chart";
 import SettingsForm from "@/components/settings-form";
 import ExportPanel from "@/components/export-panel";
 import DataMenu from "@/components/data-menu";
+import { HelpButton, HelpHeading, HelpText } from "@/components/help";
 import AllocationTab from "@/components/allocation-tab";
 import GoalsTab from "@/components/goals-tab";
 
@@ -839,7 +840,7 @@ function Forecast({ data, real, inflation, setReal, setInflation }: { data: Trac
   return <section className="card p-6">
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h2 className="font-semibold">Forecast</h2>
+        <HelpHeading title="Forecast" help={<>balances are stepped month by month. Cash and savings compound at the account return; property compounds at its expected annual appreciation, which may be negative; composed investment and retirement accounts use each linked holding&apos;s own return plus their cash. Uncomposed imported totals grow at the account return, which is 0% until you set one. Monthly contributions are added at the end of each month and, when inflation growth is on, step up on every anniversary, and default to today&apos;s holding mix treated as a fixed target allocation. A contribution can be set to stop after a chosen number of years &mdash; for retirement, say &mdash; after which the balance keeps compounding but receives no new money. Debts assume a fixed rate and a payment every month, entered as principal and interest only &mdash; escrowed tax and insurance do not reduce a balance. A debt with no payment set is simply held flat. Property and liabilities take no contributions. Adjustable rates, PMI removal, and recasts are not modelled. With <em>Today&apos;s dollars</em> on, every future figure is divided by (1 + inflation)<sup>years</sup> at the inflation rate above, so the chart shows purchasing power rather than the nominal amount.</>} />
         <p className="text-sm text-[#718096]">Projected net worth at year {years}: <strong className="text-[#17212b]">{money(netAt(years))}</strong>{real ? <span className="ml-1 text-xs">in today&apos;s dollars ({money(real ? netAt(years) * Math.pow(1 + inflation / 100, years) : netAt(years))} nominal)</span> : null}</p>
         <p className="text-xs text-[#718096]">{money(assetTotal(years))} in assets &middot; {money(debtTotal(years))} still owed &middot; {money(totalInterest)} interest paid</p>
       </div>
@@ -910,7 +911,6 @@ function Forecast({ data, real, inflation, setReal, setInflation }: { data: Trac
       </table>
     </div>
     <p className="mt-2 text-xs text-[#718096]">Totals cover the selected rows only; unticked accounts and debts are dimmed and excluded from the chart and every total.</p>
-    <p className="mt-5 text-xs text-[#718096]">Assumptions: balances are stepped month by month. Cash and savings compound at the account return; property compounds at its expected annual appreciation, which may be negative; composed investment and retirement accounts use each linked holding&apos;s own return plus their cash. Uncomposed imported totals grow at the account return, which is 0% until you set one. Monthly contributions are added at the end of each month and, when inflation growth is on, step up on every anniversary, and default to today&apos;s holding mix treated as a fixed target allocation. A contribution can be set to stop after a chosen number of years &mdash; for retirement, say &mdash; after which the balance keeps compounding but receives no new money. Debts assume a fixed rate and a payment every month, entered as principal and interest only &mdash; escrowed tax and insurance do not reduce a balance. A debt with no payment set is simply held flat. Property and liabilities take no contributions. Adjustable rates, PMI removal, and recasts are not modelled. With <em>Today&apos;s dollars</em> on, every future figure is divided by (1 + inflation)<sup>years</sup> at the inflation rate above, so the chart shows purchasing power rather than the nominal amount.</p>
   </section>;
 }
 /** Keeps a selection in sync with the current ids, adding new ones and dropping deleted ones. */
@@ -956,8 +956,10 @@ function PriceBasisTag({ basis, asOf, asOfTime }: { basis?: Holding["priceBasis"
 }
 function Holdings({ data, refresh, pricing, open, openTicker, remove }: { data: TrackerData; refresh: () => void; pricing: boolean; open: (item?: Holding) => void; openTicker: (ticker: string) => void; remove: (kind: "holdings", id: string) => void }) {
   const groups = useMemo(() => groupHoldings(data.holdings), [data.holdings]);
+  const [help, setHelp] = useState(false);
+  const lastChecked = data.lastPriceSyncAt ? new Date(data.lastPriceSyncAt).toLocaleString() : data.lastPriceSync;
   return <div className="card p-6">
-    <div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Manual holdings</h2><p className="text-sm text-[#718096]">Grouped by ticker, then by account. Select a ticker to set its expected return everywhere it is held. Unit prices come from Yahoo Finance: the live last trade while the US market is open (refreshed hourly), that day&apos;s official close after the bell, and the previous session&apos;s close before the open or on weekends and holidays.{data.lastPriceSyncAt ? ` Last checked ${new Date(data.lastPriceSyncAt).toLocaleString()}.` : data.lastPriceSync ? ` Last checked ${data.lastPriceSync}.` : ""}</p></div><div className="flex gap-2"><button onClick={refresh} disabled={pricing} className="flex items-center gap-2 rounded-lg border border-[#e7ebef] px-3 py-2 text-sm disabled:opacity-50"><RefreshCw size={15} className={pricing ? "animate-spin" : ""} /> {pricing ? "Updating..." : "Update prices"}</button><button onClick={() => open()} className="flex items-center gap-2 rounded-lg bg-[#17212b] px-3 py-2 text-sm text-white"><Plus size={15} /> Add holding</button></div></div>
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 font-semibold">Manual holdings<HelpButton open={help} toggle={() => setHelp(value => !value)} topic="Manual holdings" /></h2>{lastChecked && <p className="text-xs text-[#718096]">Prices last checked {lastChecked}</p>}{help && <HelpText>Grouped by ticker, then by account. Select a ticker to set its expected return everywhere it is held. Unit prices come from Yahoo Finance: the live last trade while the US market is open (refreshed hourly), that day&apos;s official close after the bell, and the previous session&apos;s close before the open or on weekends and holidays.</HelpText>}</div><div className="flex gap-2"><button onClick={refresh} disabled={pricing} className="flex items-center gap-2 rounded-lg border border-[#e7ebef] px-3 py-2 text-sm disabled:opacity-50"><RefreshCw size={15} className={pricing ? "animate-spin" : ""} /> {pricing ? "Updating..." : "Update prices"}</button><button onClick={() => open()} className="flex items-center gap-2 rounded-lg bg-[#17212b] px-3 py-2 text-sm text-white"><Plus size={15} /> Add holding</button></div></div>
     <div className="overflow-x-auto">
       <table className="w-full min-w-[46rem] text-left text-sm tabular-nums">
         <thead className="text-xs uppercase text-[#718096]"><tr><th className="pb-3">Ticker / account</th><th className="pb-3 text-right">Return</th><th className="pb-3 text-right">Quantity</th><th className="pb-3 text-right">Price</th><th className="pb-3 text-right">1-day</th><th className="pb-3">Priced</th><th className="pb-3 text-right">Value</th><th /></tr></thead>
@@ -1024,11 +1026,6 @@ function Modal({ title, close, children, wide = false }: { title: string; close:
 }
 const inputClass = "w-full rounded-lg border border-[#dfe5e9] px-3 py-2 outline-none focus:border-[#3b7fbd]";
 const compactInput = "w-full min-w-0 rounded-lg border border-[#dfe5e9] px-2 py-1.5 outline-none focus:border-[#3b7fbd]";
-/** A "?" that reveals an explanation on demand, so forms stay short by default. */
-function HelpButton({ open, toggle, topic }: { open: boolean; toggle: () => void; topic: string }) {
-  return <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} help: ${topic}`} title="What is this?" className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none ${open ? "border-[#3b7fbd] bg-[#3b7fbd] text-white" : "border-[#c9d2da] text-[#718096] hover:border-[#3b7fbd] hover:text-[#3b7fbd]"}`}>?</button>;
-}
-const HelpText = ({ children }: { children: React.ReactNode }) => <div className="mt-2 rounded-lg bg-[#f2f7fa] p-3 text-xs leading-relaxed text-[#4a5568]">{children}</div>;
 /** Label beside its control on wider screens, stacked above it on a phone. */
 function FormRow({ label, id: controlId, help, children }: { label: string; id?: string; help?: React.ReactNode; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);

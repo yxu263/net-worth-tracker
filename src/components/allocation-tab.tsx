@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { allocationItems, allocationSlices, type AllocationItem } from "@/lib/allocation";
 import { assetClasses, type AssetClass, type TrackerData } from "@/lib/types";
 import { money } from "@/lib/values";
+import { HelpHeading } from "@/components/help";
 
 const percent = (share: number) => `${(share * 100).toFixed(share > 0 && share < 0.01 ? 1 : 0)}%`;
 
@@ -36,8 +37,7 @@ export default function AllocationTab({ data, setClass }: { data: TrackerData; s
     </section>
 
     <section className="card p-6">
-      <h2 className="font-semibold">Classify</h2>
-      <p className="mb-3 text-sm text-[#718096]">A ticker&apos;s class applies in every account that holds it. An account row covers its own balance: the cash in a brokerage account, or the whole value of an imported total such as a 401(k).</p>
+      <HelpHeading className="mb-2" title="Classify" help={<>A ticker&apos;s class applies in every account that holds it. An account row covers its own balance: the cash in a brokerage account, or the whole value of an imported total such as a 401(k). Cash and savings accounts default to Cash and property to Real estate.</>} />
       <div className="divide-y divide-[#eef1f4]">
         {items.map(item => {
           const chosen = item.assetClass ?? "";
