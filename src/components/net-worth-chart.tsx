@@ -40,7 +40,7 @@ function niceTicks(min: number, max: number, count = 5) {
   return { ticks: ticks.length ? ticks : [min, max], step };
 }
 
-export default function NetWorthChart({ series, range, onRangeChange, label = "net worth", onBack, note, actions }: { series: NetWorthPoint[]; range: RangeKey; onRangeChange: (range: RangeKey) => void; label?: string; onBack?: () => void; note?: string; actions?: React.ReactNode }) {
+export default function NetWorthChart({ series, range, onRangeChange, label = "net worth", onBack, note, actions, goodWhenDown = false }: { series: NetWorthPoint[]; range: RangeKey; onRangeChange: (range: RangeKey) => void; label?: string; onBack?: () => void; note?: string; actions?: React.ReactNode; goodWhenDown?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const [width, setWidth] = useState(880);
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -95,6 +95,8 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
   const change = active.value - first.value;
   const changePct = first.value === 0 ? 0 : (change / Math.abs(first.value)) * 100;
   const positive = change >= 0;
+  // For a debt a falling balance is the good direction, so it is shown in green.
+  const good = goodWhenDown ? change <= 0 : change >= 0;
   const activeX = geometry.x(activeIndex);
   const tooltipLeft = Math.min(Math.max(activeX, 150), Math.max(150, width - 150));
   const labelIndexes = [...new Set([0, Math.round((points.length - 1) * 0.25), Math.round((points.length - 1) * 0.5), Math.round((points.length - 1) * 0.75), points.length - 1])];
@@ -117,7 +119,7 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-2xl font-bold tracking-tight">{rounded(last.value)}</h2>
           <span className="text-sm text-[#718096]">{label}</span>
-          <span className={`flex items-center gap-1 text-sm font-semibold ${positive ? "text-[#2f9e6e]" : "text-[#b95d57]"}`}>
+          <span className={`flex items-center gap-1 text-sm font-semibold ${good ? "text-[#2f9e6e]" : "text-[#b95d57]"}`}>
             {positive ? <ArrowUpRight size={15} /> : <ArrowDownRight size={15} />}
             {exact(Math.abs(change))} ({Math.abs(changePct).toFixed(1)}%)
           </span>
@@ -137,7 +139,7 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
         <div className="whitespace-nowrap text-xs font-semibold">{longDate(first.date)} – {longDate(active.date)}</div>
         <div className="mt-1 flex items-baseline gap-3 whitespace-nowrap">
           <span className="text-base font-bold">{exact(active.value)}</span>
-          <span className={`text-xs font-semibold ${positive ? "text-[#8ee0b8]" : "text-[#f0a9a2]"}`}>{positive ? "+" : "-"}{exact(Math.abs(change))} ({Math.abs(changePct).toFixed(2)}%)</span>
+          <span className={`text-xs font-semibold ${good ? "text-[#8ee0b8]" : "text-[#f0a9a2]"}`}>{positive ? "+" : "-"}{exact(Math.abs(change))} ({Math.abs(changePct).toFixed(2)}%)</span>
         </div>
       </div>}
 
