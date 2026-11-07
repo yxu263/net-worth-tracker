@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronLeft } from "lucide-react";
 import { rangeOptions, sliceSeries, type NetWorthPoint, type RangeKey } from "@/lib/history";
-import { parseIso } from "@/lib/date";
+import { isoDate, parseIso } from "@/lib/date";
 
 const HEIGHT = 260;
 const PADDING = { top: 16, right: 12, bottom: 28, left: 68 };
@@ -74,12 +74,18 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
     const max = rawMax + pad;
     const plotWidth = Math.max(1, width - PADDING.left - PADDING.right);
     const plotHeight = HEIGHT - PADDING.top - PADDING.bottom;
-    const x = (index: number) => PADDING.left + (index / (points.length - 1)) * plotWidth;
+    // The x axis is proportional to calendar time, so gaps in the history keep their real width.
+    const times = points.map(point => parseIso(point.date).getTime());
+    const start = times[0];
+    const span = Math.max(1, times[times.length - 1] - start);
+    const xAt = (time: number) => PADDING.left + ((time - start) / span) * plotWidth;
+    const x = (index: number) => xAt(times[index]);
     const y = (value: number) => PADDING.top + (1 - (value - min) / (max - min || 1)) * plotHeight;
     const line = points.map((point, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(2)},${y(point.value).toFixed(2)}`).join(" ");
     const area = `${line} L${x(points.length - 1).toFixed(2)},${(HEIGHT - PADDING.bottom).toFixed(2)} L${x(0).toFixed(2)},${(HEIGHT - PADDING.bottom).toFixed(2)} Z`;
     const scale = niceTicks(rawMin - pad / 2, rawMax + pad / 2);
-    return { x, y, line, area, plotWidth, ticks: scale.ticks, tickLabel: axisFormatter(scale.ticks, scale.step) };
+    const dateTicks = [0, 0.25, 0.5, 0.75, 1].map(fraction => start + fraction * span);
+    return { x, xAt, y, line, area, plotWidth, times, start, span, dateTicks, ticks: scale.ticks, tickLabel: axisFormatter(scale.ticks, scale.step) };
   }, [points, width]);
 
   const backLink = onBack ? <button onClick={onBack} className="mb-3 flex items-center gap-1 text-sm font-medium text-[#3b7fbd]"><ChevronLeft size={15} /> Back to net worth</button> : null;
@@ -99,7 +105,6 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
   const good = goodWhenDown ? change <= 0 : change >= 0;
   const activeX = geometry.x(activeIndex);
   const tooltipLeft = Math.min(Math.max(activeX, 150), Math.max(150, width - 150));
-  const labelIndexes = [...new Set([0, Math.round((points.length - 1) * 0.25), Math.round((points.length - 1) * 0.5), Math.round((points.length - 1) * 0.75), points.length - 1])];
   const spansYears = parseIso(last.date).getTime() - parseIso(first.date).getTime() > 400 * 86_400_000;
   const axisDate = spansYears ? monthYear : shortDate;
 
@@ -108,8 +113,12 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
     const bounds = event.currentTarget.getBoundingClientRect();
     // The viewBox can scale the drawing, so map the pointer back into user units.
     const scale = bounds.width > 0 ? width / bounds.width : 1;
-    const ratio = ((event.clientX - bounds.left) * scale - PADDING.left) / geometry.plotWidth;
-    setHover(Math.round(Math.min(1, Math.max(0, ratio)) * (points.length - 1)));
+    const ratio = Math.min(1, Math.max(0, ((event.clientX - bounds.left) * scale - PADDING.left) / geometry.plotWidth));
+    // Snap to the recorded point nearest in time to the pointer.
+    const target = geometry.start + ratio * geometry.span;
+    let nearest = 0;
+    geometry.times.forEach((time, index) => { if (Math.abs(time - target) < Math.abs(geometry.times[nearest] - target)) nearest = index; });
+    setHover(nearest);
   }
 
   return <section className="card p-6">
@@ -159,7 +168,7 @@ export default function NetWorthChart({ series, range, onRangeChange, label = "n
         <path d={geometry.area} fill="url(#netWorthFill)" />
         <path d={geometry.line} fill="none" stroke="#1d9bc4" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
 
-        {labelIndexes.map(index => <text key={index} x={geometry.x(index)} y={HEIGHT - 8} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"} fill="#718096" fontSize={10}>{axisDate(points[index].date)}</text>)}
+        {geometry.dateTicks.map((time, index) => <text key={index} x={geometry.xAt(time)} y={HEIGHT - 8} textAnchor={index === 0 ? "start" : index === geometry.dateTicks.length - 1 ? "end" : "middle"} fill="#718096" fontSize={10}>{axisDate(isoDate(new Date(time)))}</text>)}
 
         {hover !== null && <g>
           <line x1={activeX} x2={activeX} y1={PADDING.top} y2={HEIGHT - PADDING.bottom} stroke="#b6c2cc" strokeDasharray="4 4" />

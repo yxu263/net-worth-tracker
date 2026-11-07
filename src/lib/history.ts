@@ -71,10 +71,17 @@ export function downsample(series: NetWorthPoint[], max = 720): NetWorthPoint[] 
   return picked;
 }
 
+/**
+ * Points inside the range. When the range starts between recorded dates, the balance
+ * carried over from the last earlier record is placed on the start date, so a 90-day view
+ * always spans the full 90 days.
+ */
 export function sliceSeries(series: NetWorthPoint[], range: RangeKey): NetWorthPoint[] {
   if (!series.length) return series;
   const start = rangeStartDate(range, series[series.length - 1].date);
   if (!start) return downsample(series);
   const windowed = series.filter(point => point.date >= start);
-  return downsample(windowed.length > 1 ? windowed : series.slice(-2));
+  const prior = [...series].reverse().find(point => point.date < start);
+  const spanning = prior && windowed[0]?.date !== start ? [{ date: start, value: prior.value }, ...windowed] : windowed;
+  return downsample(spanning.length > 1 ? spanning : series.slice(-2));
 }
