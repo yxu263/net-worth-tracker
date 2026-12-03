@@ -585,9 +585,8 @@ export default function Home() {
       const quotes = new Map(payload.quotes.map(quote => [quote.ticker, quote]));
       if (!quotes.size) { flash(`Price lookup failed: ${payload.errors[0] ?? "no quotes returned"}`); return; }
       setData(current => ({ ...current, lastPriceSync: today(), lastPriceSyncAt: new Date().toISOString(), holdings: current.holdings.map(holding => { const quote = quotes.get(holding.ticker.trim().toUpperCase()); return quote ? { ...holding, price: quote.price, priceUpdatedAt: quote.asOf, priceUpdatedAtTime: quote.asOfTime, priceBasis: quote.basis, previousClose: quote.previousClose, changePercent: quote.changePercent } : holding; }) }));
-      const first = [...quotes.values()][0];
       const failed = payload.errors.length;
-      flash(`${quotes.size} price${quotes.size === 1 ? "" : "s"} updated · ${basisLabel(first)}${failed ? ` · ${failed} not found` : ""}`);
+      flash(`${quotes.size} price${quotes.size === 1 ? "" : "s"} updated at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${failed ? ` · ${failed} not found` : ""}`);
     } catch (error) { flash(`Price lookup failed: ${error instanceof Error ? error.message : "unknown error"}`); }
     finally { setPricing(false); }
   }

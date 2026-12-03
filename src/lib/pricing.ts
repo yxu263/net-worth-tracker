@@ -37,6 +37,7 @@ type YahooChart = {
       meta?: {
         regularMarketPrice?: number;
         regularMarketTime?: number;
+        instrumentType?: string;
         currentTradingPeriod?: { regular?: { start?: number; end?: number } };
       };
     }>;
@@ -65,6 +66,7 @@ function readMarketState(period: { start?: number; end?: number } | undefined, n
  *   - after the bell, that session's official close;
  *   - before the bell, the previous session's close.
  * `basis` says which of the three you got, so nothing is presented as live when it is not.
+ * Mutual funds are never live: they report their latest NAV, dated to the session it closed.
  */
 export async function fetchQuote(ticker: string, proxyUrl: string): Promise<Quote> {
   const symbol = ticker.trim().toUpperCase();
@@ -96,10 +98,17 @@ export async function fetchQuote(ticker: string, proxyUrl: string): Promise<Quot
   const stamped = meta?.regularMarketTime;
   const stampedAt = finite(stamped) ? new Date(stamped * 1000) : undefined;
 
+  // A mutual fund has one price a day (its NAV, struck at the close). Yahoo stamps it with the
+  // time it was published, often the next morning, so the NAV is dated by its daily bar instead.
+  const fund = meta?.instrumentType === "MUTUALFUND";
+  const lastBar = bars[bars.length - 1];
   let price: number;
   let asOf: string;
   let asOfTime: string | undefined;
-  if (live !== undefined) {
+  if (fund && lastBar && (live === undefined || Math.abs(live - lastBar.close) < 0.005)) {
+    price = live ?? lastBar.close;
+    asOf = lastBar.date;
+  } else if (live !== undefined) {
     price = live;
     asOf = stampedAt ? marketDate(stampedAt) : todayInMarket;
     asOfTime = stampedAt?.toISOString();
@@ -115,7 +124,7 @@ export async function fetchQuote(ticker: string, proxyUrl: string): Promise<Quot
   const prior = [...bars].reverse().find(bar => bar.date < asOf);
   const changePercent = prior && prior.close !== 0 ? (price - prior.close) / Math.abs(prior.close) * 100 : undefined;
 
-  const basis: PriceBasis = marketState === "open" && live !== undefined ? "live" : asOf === todayInMarket ? "todayClose" : "previousClose";
+  const basis: PriceBasis = !fund && marketState === "open" && live !== undefined ? "live" : asOf === todayInMarket ? "todayClose" : "previousClose";
   return { ticker: symbol, price, asOf, asOfTime, provider: "Yahoo Finance", previousClose: prior?.close, changePercent, marketState, basis };
 }
 
