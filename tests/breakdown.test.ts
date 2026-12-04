@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changeBreakdown } from "@/lib/change-breakdown";
+import { buildNetWorthSeries, sliceSeries } from "@/lib/history";
 import type { TrackerData } from "@/lib/types";
 
 const data = (extra: Partial<TrackerData> = {}): TrackerData => ({
@@ -25,7 +26,7 @@ const line = (result: ReturnType<typeof changeBreakdown>, key: string) => result
 
 describe("net worth change breakdown", () => {
   it("splits the change by source and sums to the total", () => {
-    const result = changeBreakdown(data(), "ytd", "2026-07-01")!;
+    const result = changeBreakdown(data(), "ytd")!;
     expect(result.start).toBe("2026-01-01");
     expect(line(result, "debt")).toBe(2_000);
     expect(line(result, "cash")).toBe(500);
@@ -39,13 +40,26 @@ describe("net worth change breakdown", () => {
   it("reports investments as one line when no contributions are set", () => {
     const plain = data();
     plain.accounts[1].monthlyContribution = 0;
-    const result = changeBreakdown(plain, "ytd", "2026-07-01")!;
+    const result = changeBreakdown(plain, "ytd")!;
     expect(line(result, "investments")).toBe(3_000);
     expect(line(result, "deposits")).toBeUndefined();
   });
 
+  it("matches the chart series in today's dollars and with saved totals", () => {
+    const sample = data({ snapshots: [{ date: "2026-07-01", netWorth: 20_000 }] as TrackerData["snapshots"] });
+    const series = buildNetWorthSeries(sample.accountSnapshots, sample.snapshots);
+    const convert = (value: number, date: string) => value * (date < "2026-04-01" ? 1.1 : 1);
+    for (const range of ["30d", "ytd", "all"] as const) {
+      const points = sliceSeries(series, range);
+      const result = changeBreakdown(sample, range, convert)!;
+      expect(result.start).toBe(points[0].date);
+      expect(result.total).toBeCloseTo(convert(points.at(-1)!.value, points.at(-1)!.date) - convert(points[0].value, points[0].date), 6);
+      expect(result.lines.reduce((sum, item) => sum + item.value, 0)).toBeCloseTo(result.total, 6);
+    }
+  });
+
   it("starts at the first record for all time and needs a span", () => {
-    expect(changeBreakdown(data(), "all", "2026-07-01")!.start).toBe("2025-06-01");
-    expect(changeBreakdown(data({ accountSnapshots: [] }), "30d", "2026-07-01")).toBeNull();
+    expect(changeBreakdown(data(), "all")!.start).toBe("2025-06-01");
+    expect(changeBreakdown(data({ accountSnapshots: [] }), "30d")).toBeNull();
   });
 });

@@ -72,16 +72,25 @@ export function downsample(series: NetWorthPoint[], max = 720): NetWorthPoint[] 
 }
 
 /**
- * Points inside the range. When the range starts between recorded dates, the balance
- * carried over from the last earlier record is placed on the start date, so a 90-day view
- * always spans the full 90 days.
+ * Adds a point on the range start date carrying the balance from the last earlier record,
+ * so a 90-day view always spans the full 90 days. Apply before converting to today's
+ * dollars so the carried balance is valued at the start date.
  */
-export function sliceSeries(series: NetWorthPoint[], range: RangeKey): NetWorthPoint[] {
+export function withRangeStart(series: NetWorthPoint[], range: RangeKey): NetWorthPoint[] {
   if (!series.length) return series;
   const start = rangeStartDate(range, series[series.length - 1].date);
-  if (!start) return downsample(series);
-  const windowed = series.filter(point => point.date >= start);
-  const prior = [...series].reverse().find(point => point.date < start);
-  const spanning = prior && windowed[0]?.date !== start ? [{ date: start, value: prior.value }, ...windowed] : windowed;
-  return downsample(spanning.length > 1 ? spanning : series.slice(-2));
+  if (!start || series.some(point => point.date === start)) return series;
+  const index = series.findIndex(point => point.date > start);
+  if (index <= 0) return series;
+  return [...series.slice(0, index), { date: start, value: series[index - 1].value }, ...series.slice(index)];
+}
+
+/** Points inside the range, starting on the range start date when earlier history exists. */
+export function sliceSeries(series: NetWorthPoint[], range: RangeKey): NetWorthPoint[] {
+  if (!series.length) return series;
+  const filled = withRangeStart(series, range);
+  const start = rangeStartDate(range, series[series.length - 1].date);
+  if (!start) return downsample(filled);
+  const windowed = filled.filter(point => point.date >= start);
+  return downsample(windowed.length > 1 ? windowed : filled.slice(-2));
 }
