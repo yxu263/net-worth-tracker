@@ -2,14 +2,16 @@ import type { AccountSnapshot, Snapshot } from "./types";
 import { isoDate, parseIso } from "./date";
 
 export type NetWorthPoint = { date: string; value: number };
-export type RangeKey = "mtd" | "30d" | "90d" | "ytd" | "1y" | "5y" | "all";
+export type RangeKey = "mtd" | "30d" | "90d" | "180d" | "ytd" | "1y" | "3y" | "5y" | "all";
 
 export const rangeOptions: { key: RangeKey; label: string }[] = [
   { key: "mtd", label: "This month" },
   { key: "30d", label: "30 days" },
   { key: "90d", label: "90 days" },
+  { key: "180d", label: "180 days" },
   { key: "ytd", label: "Year to date" },
   { key: "1y", label: "1 year" },
+  { key: "3y", label: "3 years" },
   { key: "5y", label: "5 years" },
   { key: "all", label: "All time" }
 ];
@@ -55,8 +57,10 @@ export function rangeStartDate(range: RangeKey, anchor: string): string | null {
     case "mtd": return `${anchor.slice(0, 7)}-01`;
     case "30d": return shiftDate(anchor, value => value.setDate(value.getDate() - 29));
     case "90d": return shiftDate(anchor, value => value.setDate(value.getDate() - 89));
+    case "180d": return shiftDate(anchor, value => value.setDate(value.getDate() - 179));
     case "ytd": return `${anchor.slice(0, 4)}-01-01`;
     case "1y": return shiftDate(anchor, value => value.setFullYear(value.getFullYear() - 1));
+    case "3y": return shiftDate(anchor, value => value.setFullYear(value.getFullYear() - 3));
     case "5y": return shiftDate(anchor, value => value.setFullYear(value.getFullYear() - 5));
     default: return null;
   }
