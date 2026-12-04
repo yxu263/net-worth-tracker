@@ -130,7 +130,21 @@ function loadData(): { data: TrackerData; failed: boolean } {
 }
 const today = () => todayIso();
 /** One holding row as edited inside the account dialog, before it is saved. */
-type HoldingDraft = { id: string; ticker: string; quantity: string; costBasis: string; isNew: boolean };
+/** `basisMode` is which cost box was typed in last: that one stays fixed when the shares change. */
+type HoldingDraft = { id: string; ticker: string; quantity: string; costBasis: string; isNew: boolean; avgText?: string; basisMode?: "total" | "avg" };
+const roundCents = (value: number) => Math.round(value * 100) / 100;
+/** Average cost per share as editable text (up to 4 decimals), blank when there are no shares. */
+const avgText = (shares: string, total: string) => { const q = Number(shares); return q > 0 ? String(Number(((Number(total) || 0) / q).toFixed(4))) : ""; };
+/** Applies an edit to one of the linked shares / average cost / total cost boxes. */
+function editBasis<T extends { quantity: string; costBasis: string; avgText?: string; basisMode?: "total" | "avg" }>(row: T, field: "quantity" | "avg" | "total", value: string): T {
+  if (field === "total") return { ...row, costBasis: value, avgText: undefined, basisMode: "total" };
+  if (field === "avg") { const q = Number(row.quantity); const a = Number(value); return { ...row, avgText: value, basisMode: "avg", costBasis: q > 0 && Number.isFinite(a) ? String(roundCents(q * a)) : row.costBasis }; }
+  const next = { ...row, quantity: value };
+  const a = Number(row.avgText);
+  if (row.basisMode === "avg" && row.avgText !== undefined && Number.isFinite(a) && Number(value) > 0) next.costBasis = String(roundCents(Number(value) * a));
+  return next;
+}
+const shownAvg = (row: { quantity: string; costBasis: string; avgText?: string; basisMode?: "total" | "avg" }) => row.basisMode === "avg" && row.avgText !== undefined ? row.avgText : avgText(row.quantity, row.costBasis);
 const parseJsonList = <T,>(value: FormDataEntryValue | null): T[] => { try { const parsed = JSON.parse(String(value ?? "[]")); return Array.isArray(parsed) ? parsed as T[] : []; } catch { return []; } };
 const priceFields = (holding?: Holding) => ({ price: safeNumber(holding?.price), priceUpdatedAt: holding?.priceUpdatedAt, priceUpdatedAtTime: holding?.priceUpdatedAtTime, priceBasis: holding?.priceBasis, previousClose: holding?.previousClose, changePercent: holding?.changePercent });
 /**
@@ -1113,7 +1127,10 @@ function AccountForm({ item, data, save }: { item: Account | null; data: Tracker
   const addDraft = () => setDrafts(current => [...current, { id: id(), ticker: "", quantity: "", costBasis: "", isNew: true }]);
   const [buying, setBuying] = useState<string | null>(null);
   const showHoldings = type !== "property" || drafts.length > 0;
-  const rowGrid = "grid grid-cols-[4.75rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem] items-center gap-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_6.5rem_2.75rem]";
+  // Phone: ticker, shares and actions on the first line, the two cost boxes on the second.
+  const columns = "sm:grid-cols-[5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5.5rem_2.75rem]";
+  const rowGrid = `grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.75rem] items-end gap-2 sm:items-center ${columns}`;
+  const mini = "mb-0.5 block text-[10px] text-[#a0aab5] sm:hidden";
   return <form onSubmit={save}>
     <input type="hidden" name="holdingDrafts" value={JSON.stringify(drafts)} />
     <input type="hidden" name="removedHoldings" value={JSON.stringify(removed)} />
@@ -1125,19 +1142,19 @@ function AccountForm({ item, data, save }: { item: Account | null; data: Tracker
       <span className="text-[#718096]">Last recorded {recorded.date}: <strong className="text-[#3f4a56]">{money(safeNumber(recorded.balance))}</strong> ({money(Math.abs(difference))} {difference > 0 ? "lower" : "higher"})</span>
       <button type="button" onClick={() => setCash(String(Number(matchCash.toFixed(2))))} className="shrink-0 rounded-lg border border-[#dfe5e9] px-2 py-1 text-[#3b7fbd]">Match cash</button>
     </div>}
-    {showHoldings && <FormSection title={`Holdings (${drafts.length})`} help="Each row is one position in this account. Cost basis is the total you paid. Use + on a row to record a new purchase: the shares are added and the average cost is recalculated. New or changed tickers are priced from Yahoo Finance when you save; a ticker already held in another account starts at that price. Expected return and asset class belong to the ticker: set them on the Holdings and Allocation tabs, and a new position inherits them. Removed rows are deleted only when you save." action={<button type="button" onClick={addDraft} className="flex items-center gap-1 text-xs font-medium text-[#3b7fbd]"><Plus size={13} />Add holding</button>}>
+    {showHoldings && <FormSection title={`Holdings (${drafts.length})`} help="Each row is one position in this account. Enter either the average cost per share (as Robinhood shows) or the total cost (as Schwab and Firstrade show); the other is calculated from the shares, and the total is what is saved. Use + on a row to record a new purchase: the shares are added and the average cost is recalculated. New or changed tickers are priced from Yahoo Finance when you save; a ticker already held in another account starts at that price. Expected return and asset class belong to the ticker: set them on the Holdings and Allocation tabs, and a new position inherits them. Removed rows are deleted only when you save." action={<button type="button" onClick={addDraft} className="flex items-center gap-1 text-xs font-medium text-[#3b7fbd]"><Plus size={13} />Add holding</button>}>
       {drafts.length ? <div className="space-y-2 text-sm">
-        <div className={`${rowGrid} text-[11px] uppercase text-[#a0aab5]`}><span>Ticker</span><span>Shares</span><span>Cost basis</span><span className="hidden text-right sm:block">Value</span><span /></div>
-        {drafts.map(draft => { const avg = averageCost(Number(draft.quantity) || 0, Number(draft.costBasis) || 0); return <Fragment key={draft.id}><div className={rowGrid}>
-          <input aria-label="Ticker" value={draft.ticker} placeholder="VTI" autoFocus={draft.isNew} onChange={event => update(draft.id, { ticker: event.target.value.toUpperCase() })} className={`${compactInput} uppercase`} />
-          <input aria-label={`${draft.ticker || "New holding"} shares`} type="number" step="any" min="0" value={draft.quantity} onChange={event => update(draft.id, { quantity: event.target.value })} className={compactInput} />
-          <div className="min-w-0"><input aria-label={`${draft.ticker || "New holding"} cost basis`} type="number" step="any" min="0" value={draft.costBasis} onChange={event => update(draft.id, { costBasis: event.target.value })} className={compactInput} /></div>
-          <span className="hidden text-right tabular-nums sm:block">{priceOf(draft) > 0 ? money(draftValue(draft)) : <span className="text-xs text-[#a0aab5]">priced on save</span>}</span>
-          <div className="flex items-center justify-end gap-2"><button type="button" onClick={() => setBuying(current => current === draft.id ? null : draft.id)} disabled={!draft.ticker.trim()} aria-label={`Buy more ${draft.ticker || ""}`.trim()} title="Buy more: add shares and recalculate the average cost" className={`disabled:opacity-30 ${buying === draft.id ? "text-[#17212b]" : "text-[#3b7fbd]"}`}><Plus size={16} /></button><button type="button" onClick={() => drop(draft)} aria-label={`Remove ${draft.ticker || "this holding"}`} className="text-[#b95d57]"><Trash2 size={15} /></button></div>
+        <div className={`hidden gap-2 text-[11px] uppercase text-[#a0aab5] sm:grid ${columns}`}><span>Ticker</span><span>Shares</span><span>Avg cost/sh</span><span>Total cost</span><span className="text-right">Value</span><span /></div>
+        {drafts.map(draft => <Fragment key={draft.id}><div className={`${rowGrid} border-t border-[#eef1f4] pt-2 first:border-t-0 sm:border-t-0 sm:pt-0`}>
+          <label className="order-1 min-w-0"><span className={mini}>Ticker</span><input aria-label="Ticker" value={draft.ticker} placeholder="VTI" autoFocus={draft.isNew} onChange={event => update(draft.id, { ticker: event.target.value.toUpperCase() })} className={`${compactInput} uppercase`} /></label>
+          <label className="order-2 min-w-0"><span className={mini}>Shares</span><input aria-label={`${draft.ticker || "New holding"} shares`} type="number" step="any" min="0" value={draft.quantity} onChange={event => setDrafts(current => current.map(row => row.id === draft.id ? editBasis(row, "quantity", event.target.value) : row))} className={compactInput} /></label>
+          <label className="order-4 min-w-0 sm:order-3"><span className={mini}>Avg cost / share</span><input aria-label={`${draft.ticker || "New holding"} average cost per share`} type="number" step="any" min="0" value={shownAvg(draft)} onChange={event => setDrafts(current => current.map(row => row.id === draft.id ? editBasis(row, "avg", event.target.value) : row))} className={compactInput} /></label>
+          <label className="order-5 min-w-0 sm:order-4"><span className={mini}>Total cost</span><input aria-label={`${draft.ticker || "New holding"} cost basis`} type="number" step="any" min="0" value={draft.costBasis} onChange={event => setDrafts(current => current.map(row => row.id === draft.id ? editBasis(row, "total", event.target.value) : row))} className={compactInput} /></label>
+          <span className="hidden text-right tabular-nums sm:order-5 sm:block">{priceOf(draft) > 0 ? money(draftValue(draft)) : <span className="text-xs text-[#a0aab5]">priced on save</span>}</span>
+          <div className="order-3 flex h-[34px] items-center justify-end gap-2 sm:order-6"><button type="button" onClick={() => setBuying(current => current === draft.id ? null : draft.id)} disabled={!draft.ticker.trim()} aria-label={`Buy more ${draft.ticker || ""}`.trim()} title="Buy more: add shares and recalculate the average cost" className={`disabled:opacity-30 ${buying === draft.id ? "text-[#17212b]" : "text-[#3b7fbd]"}`}><Plus size={16} /></button><button type="button" onClick={() => drop(draft)} aria-label={`Remove ${draft.ticker || "this holding"}`} className="text-[#b95d57]"><Trash2 size={15} /></button></div>
         </div>
-        {avg !== null && <p className="-mt-1 text-[11px] text-[#a0aab5]">{tickerKey(draft.ticker) || "Holding"} average cost {priceAmount(avg)}/share</p>}
-        {buying === draft.id && <BuyMore ticker={tickerKey(draft.ticker)} shares={Number(draft.quantity) || 0} costBasis={Number(draft.costBasis) || 0} defaultPrice={priceOf(draft)} close={() => setBuying(null)} apply={(shares, basis) => { update(draft.id, { quantity: String(shares), costBasis: String(basis) }); setBuying(null); }} />}
-        </Fragment>; })}
+        {buying === draft.id && <BuyMore ticker={tickerKey(draft.ticker)} shares={Number(draft.quantity) || 0} costBasis={Number(draft.costBasis) || 0} defaultPrice={priceOf(draft)} close={() => setBuying(null)} apply={(shares, basis) => { update(draft.id, { quantity: String(shares), costBasis: String(basis), avgText: undefined, basisMode: "total" }); setBuying(null); }} />}
+        </Fragment>)}
       </div> : <p className="text-sm text-[#718096]">No holdings. Add one to track shares at market prices.</p>}
     </FormSection>}
     <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-[#f7f8fa] px-3 py-2 text-sm">
@@ -1173,20 +1190,22 @@ function LiabilityForm({ item, save }: { item: Liability | null; save: (event: R
   </form>;
 }
 function HoldingForm({ item, data, save }: { item: Holding | null; data: TrackerData; save: (event: React.FormEvent<HTMLFormElement>) => void }) {
-  const [quantity, setQuantity] = useState(String(item?.quantity ?? 0));
-  const [costBasis, setCostBasis] = useState(String(item?.costBasis ?? 0));
+  const [basis, setBasis] = useState<{ quantity: string; costBasis: string; avgText?: string; basisMode?: "total" | "avg" }>({ quantity: String(item?.quantity ?? 0), costBasis: String(item?.costBasis ?? 0) });
+  const quantity = basis.quantity;
+  const costBasis = basis.costBasis;
   const [buying, setBuying] = useState(false);
   const avg = averageCost(Number(quantity) || 0, Number(costBasis) || 0);
   return <form onSubmit={save}>
     <FormRow label="Account" id="field-accountId"><select id="field-accountId" name="accountId" defaultValue={item?.accountId ?? data.accounts[0]?.id} className={inputClass}>{data.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></FormRow>
     <Field label="Ticker" name="ticker" defaultValue={item?.ticker} help="Expected annual return and asset class belong to the ticker, not to one account. Set them on the Holdings and Allocation tabs; a new position inherits whatever the symbol already uses." />
-    <FormRow label="Shares" id="field-quantity"><input id="field-quantity" name="quantity" type="number" step="any" required value={quantity} onChange={event => setQuantity(event.target.value)} className={inputClass} /></FormRow>
-    <FormRow label="Cost basis ($ total)" id="field-costBasis" help="The total you paid for all the shares. Average cost per share is this divided by the shares."><input id="field-costBasis" name="costBasis" type="number" step="any" required value={costBasis} onChange={event => setCostBasis(event.target.value)} className={inputClass} /></FormRow>
+    <FormRow label="Shares" id="field-quantity"><input id="field-quantity" name="quantity" type="number" step="any" required value={quantity} onChange={event => setBasis(current => editBasis(current, "quantity", event.target.value))} className={inputClass} /></FormRow>
+    <FormRow label="Avg cost / share" id="field-avgCost" help="Enter either this (as Robinhood shows) or the total cost below (as Schwab and Firstrade show); the other is calculated from the shares. The total is what is saved."><input id="field-avgCost" type="number" step="any" min="0" value={shownAvg(basis)} onChange={event => setBasis(current => editBasis(current, "avg", event.target.value))} className={inputClass} /></FormRow>
+    <FormRow label="Total cost ($)" id="field-costBasis"><input id="field-costBasis" name="costBasis" type="number" step="any" required value={costBasis} onChange={event => setBasis(current => editBasis(current, "total", event.target.value))} className={inputClass} /></FormRow>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:pl-[11.75rem]">
       <span className="text-[#718096]">{avg === null ? "No shares yet" : <>Average cost <strong className="text-[#3f4a56]">{priceAmount(avg)}</strong>/share</>}</span>
       {item && !buying && <button type="button" onClick={() => setBuying(true)} className="flex items-center gap-1 font-medium text-[#3b7fbd]"><Plus size={13} />Buy more</button>}
     </div>
-    {buying && item && <div className="mb-3"><BuyMore ticker={tickerKey(item.ticker)} shares={Number(quantity) || 0} costBasis={Number(costBasis) || 0} defaultPrice={safeNumber(item.price)} close={() => setBuying(false)} apply={(shares, basis) => { setQuantity(String(shares)); setCostBasis(String(basis)); setBuying(false); }} /></div>}
+    {buying && item && <div className="mb-3"><BuyMore ticker={tickerKey(item.ticker)} shares={Number(quantity) || 0} costBasis={Number(costBasis) || 0} defaultPrice={safeNumber(item.price)} close={() => setBuying(false)} apply={(shares, total) => { setBasis({ quantity: String(shares), costBasis: String(total) }); setBuying(false); }} /></div>}
     <Field label="Price (optional)" name="price" type="number" defaultValue={item?.price ?? 0} help="Leave it alone if you like: the app looks up the latest Yahoo Finance price when you save, the live quote during market hours, otherwise the most recent close." />
     <FormActions />
   </form>;
