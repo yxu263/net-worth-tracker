@@ -42,6 +42,12 @@ Prices are fetched in the browser (`src/lib/pricing.ts`) through the Worker from
 
 With GitHub sync on, the app pulls on open and when the tab regains focus, and pushes a few seconds after any change. If only one side changed it simply pulls or pushes; if both changed (two devices edited offline) the records are merged, newer edit wins per account/holding/dated balance. Deletions are recorded as markers that sync too, so a record deleted on one device stays deleted after a merge; re-importing it later brings it back. Today's automatic snapshot and price refresh wait for the first pull so a stale device never overwrites newer balances. The header shows sync status; click it for details.
 
+**Restore earlier version** (in the ☰ menu) lists the versions saved in the data repo, newest per day, with **Load older** for more. Pick one to compare its net worth and record counts with now, then **Restore this version**: it replaces this device's data and syncs like any other edit, so the current version stays in the history and can itself be restored.
+
+## Offline
+
+After the first visit the app works without a connection: a service worker (`public/sw.js`) keeps a copy of the page and its files. Pages always try the network first (for up to 4 seconds), so a new deploy shows up on the next open; the saved copy is used only when the network is unavailable. Edits made offline stay in the browser and sync when the connection returns. Price refresh and sync need the network. On iPhone, open the home-screen app once while online so the copy is saved.
+
 ## Allocation
 
 The **Allocation** tab shows assets by class: US stocks, international stocks, bonds, cash, real estate, other. Classify each ticker once (it applies in every account holding it) and each account's own balance: the cash in a brokerage account, or the whole value of an imported total such as a 401(k). Cash and savings accounts default to Cash and property to Real estate; anything else stays *Unassigned* until chosen. Holdings linked to an imported total are not counted again, matching the account total. Untick **Include property** for an investable-assets view. Debts are not subtracted.
@@ -134,6 +140,8 @@ The dialog updates live as you type: it shows the cash figure, linked holdings, 
 Note that saving an account takes it under manual control: CSV imports refresh balances only for accounts that have never been edited, so once you compose an account by hand, later imports will not overwrite your cash figure.
 
 Accounts, property, liabilities, and top holdings all live on the single **Accounts & debts** tab. The left column lists your accounts with a **Sort** control (balance high to low, balance low to high, name A to Z, name Z to A), sorting on the displayed total. The right column stacks Property, Liabilities, and Top holdings. Accounts with the Property type are shown only in the Property card so they are never listed twice, and their figure is labelled "value" rather than "cash". Top holdings shows each position's one-day percentage change, measured against the previous session's close as returned by Yahoo Finance.
+
+An account whose balance is typed in by hand (cash, savings, property, other, or an imported total with no live holdings) is flagged **Not updated in N days** when its balance has not changed for 30 days (90 for property); a banner at the top lists them. Update the balance with **Edit**, or press **Still correct** to confirm today's figure. Accounts valued from live-priced holdings are never flagged, and a debt is not flagged while its catch-up projection is shown.
 
 Deleting an account also deletes its dated snapshots and any holdings linked to it; deleting a liability also deletes its dated snapshots. This keeps removed items from silently contributing to historical net-worth totals.
 

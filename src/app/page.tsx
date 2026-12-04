@@ -7,7 +7,7 @@ import { acceptsContributions, amortize, expectedBalance, payoffDate, payoffLabe
 import type { SourceHistoryRow } from "@/lib/source-import";
 import { buildNetWorthSeries, type RangeKey } from "@/lib/history";
 import { fetchQuote, fetchQuotes } from "@/lib/pricing";
-import { todayIso } from "@/lib/date";
+import { parseIso, todayIso } from "@/lib/date";
 import { markDeleted, markRevived, mergeData, normalizeTrackerData, parseEnvelope, toEnvelope } from "@/lib/backup";
 import { fetchRemote, uploadRemote } from "@/lib/github-sync";
 import { defaultSettings, loadSettings, loadSyncState, saveSettings, saveSyncState, syncConfigured, syncTarget, type AppSettings, type SyncState } from "@/lib/settings";
@@ -15,9 +15,11 @@ import { downloadFile } from "@/lib/export";
 import { cpiLastMonth, deflate, inTodaysDollars } from "@/lib/inflation";
 import type { AllocationItem } from "@/lib/allocation";
 import { accountTotal, holdingValue, money, safeNumber, unrealized } from "@/lib/values";
+import { isManualAccount, staleLimit, staleness, STALE_DAYS, type Staleness } from "@/lib/stale";
 import NetWorthChart from "@/components/net-worth-chart";
 import SettingsForm from "@/components/settings-form";
 import ExportPanel from "@/components/export-panel";
+import RestorePanel from "@/components/restore-panel";
 import DataMenu from "@/components/data-menu";
 import { HelpButton, HelpHeading, HelpText } from "@/components/help";
 import AllocationTab from "@/components/allocation-tab";
@@ -129,6 +131,7 @@ function loadData(): { data: TrackerData; failed: boolean } {
   }
 }
 const today = () => todayIso();
+const parseIsoLabel = (date: string) => parseIso(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 /** One holding row as edited inside the account dialog, before it is saved. */
 /** `basisMode` is which cost box was typed in last: that one stays fixed when the shares change. */
 type HoldingDraft = { id: string; ticker: string; quantity: string; costBasis: string; isNew: boolean; avgText?: string; basisMode?: "total" | "avg" };
@@ -255,7 +258,7 @@ export default function Home() {
   const [importing, setImporting] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const hadStoredRef = useRef(false);
-  const [panel, setPanel] = useState<"settings" | "export" | null>(null);
+  const [panel, setPanel] = useState<"settings" | "export" | "restore" | null>(null);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [syncInfo, setSyncInfo] = useState<{ text: string; kind: "ok" | "busy" | "warn" | "err" | null; detail?: string | null; error?: string | null }>({ text: "Local only", kind: null });
   // Until the first pull finishes, today's snapshot and price refresh wait, so a stale
@@ -299,6 +302,18 @@ export default function Home() {
     return () => window.clearTimeout(idle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, hydrated, loadFailed]);
+  // Offline support: register the service worker, then cache what this first load already fetched.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
+    const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+    navigator.serviceWorker.register(`${base}/sw.js`).then(async registration => {
+      await navigator.serviceWorker.ready;
+      const scope = new URL(registration.scope).pathname;
+      const loaded = performance.getEntriesByType("resource").map(entry => entry.name).filter(url => { const parsed = new URL(url); return parsed.origin === location.origin && parsed.pathname.startsWith(scope); });
+      const cache = await caches.open("nwt-v1");
+      await Promise.all([scope, ...loaded].map(url => cache.match(url).then(hit => hit ? undefined : cache.add(url)).catch(() => undefined)));
+    }).catch(() => undefined);
+  }, []);
   // Pick up edits made on another device when this tab comes back into view.
   useEffect(() => {
     if (!hydrated || typeof window === "undefined") return;
@@ -490,7 +505,7 @@ export default function Home() {
     const existing = editing as Account | null;
     const cash = Number(form.get("cash"));
     if (!Number.isFinite(cash)) return;
-    const account: Account = { ...existing, id: existing?.id ?? id(), name: String(form.get("name")), institution: String(form.get("institution")), type: String(form.get("type")) as AccountType, balance: cash, color: existing?.color ?? "#8aa9e8", cashConfigured: true, expectedAnnualReturn: Number(form.get("expectedAnnualReturn") ?? 0) || 0, monthlyContribution: Math.max(0, Number(form.get("monthlyContribution") ?? 0) || 0), contributionGrowth: form.get("contributionGrowth") === "on", contributionGrowthRate: Number(form.get("contributionGrowthRate") ?? 0) || 0, contributionTarget: String(form.get("contributionTarget") ?? "pro-rata"), contributionYears: Math.max(0, Number(form.get("contributionYears") ?? 0) || 0) };
+    const account: Account = { ...existing, id: existing?.id ?? id(), name: String(form.get("name")), institution: String(form.get("institution")), type: String(form.get("type")) as AccountType, balance: cash, balanceAsOf: existing?.cashConfigured && safeNumber(existing.balance) === cash ? existing.balanceAsOf : today(), color: existing?.color ?? "#8aa9e8", cashConfigured: true, expectedAnnualReturn: Number(form.get("expectedAnnualReturn") ?? 0) || 0, monthlyContribution: Math.max(0, Number(form.get("monthlyContribution") ?? 0) || 0), contributionGrowth: form.get("contributionGrowth") === "on", contributionGrowthRate: Number(form.get("contributionGrowthRate") ?? 0) || 0, contributionTarget: String(form.get("contributionTarget") ?? "pro-rata"), contributionYears: Math.max(0, Number(form.get("contributionYears") ?? 0) || 0) };
     const drafts = parseJsonList<HoldingDraft>(form.get("holdingDrafts"));
     const removedIds = parseJsonList<string>(form.get("removedHoldings"));
     const preview = applyHoldingEdits(data.holdings, account.id, drafts, removedIds);
@@ -517,6 +532,13 @@ export default function Home() {
     const balanceAsOf = previous && safeNumber(previous.balance) === balance ? previous.balanceAsOf ?? today() : today();
     const liability: Liability = { id: previous?.id ?? id(), name: String(form.get("name")), institution: String(form.get("institution")), balance, rate: Number(form.get("rate")), monthlyPayment: Math.max(0, Number(form.get("monthlyPayment") ?? 0) || 0), extraMonthly: Math.max(0, Number(form.get("extraMonthly") ?? 0) || 0), balanceAsOf };
     setData(current => ({ ...current, liabilities: editing ? current.liabilities.map(item => item.id === liability.id ? liability : item) : [...current.liabilities, liability] })); closeModal();
+  }
+  /** Records that an unchanged balance is still right, which clears its out-of-date reminder. */
+  function confirmBalance(kind: "accounts" | "liabilities", itemId: string) {
+    const date = today();
+    setData(current => kind === "accounts"
+      ? { ...current, accounts: current.accounts.map(item => item.id === itemId ? { ...item, balanceAsOf: date } : item) }
+      : { ...current, liabilities: current.liabilities.map(item => item.id === itemId ? { ...item, balanceAsOf: date } : item) });
   }
   /** Applies the amortized catch-up a user explicitly accepted, and dates it today. */
   function catchUpLiability(liability: Liability, balance: number) {
@@ -713,12 +735,12 @@ export default function Home() {
     });
   }
   return <main className="min-h-screen">
-    <header className="border-b border-[#e7ebef] bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5"><div className="flex min-w-0 items-center gap-3"><div className="shrink-0 rounded-xl bg-[#17212b] p-2 text-white"><TrendingUp size={20} /></div><div className="min-w-0"><div className="truncate text-base font-bold sm:text-lg">Net Worth Tracker</div><div className="hidden text-xs text-[#718096] sm:block">Your private wealth dashboard</div></div></div><div className="flex shrink-0 items-center gap-1 text-sm text-[#718096] sm:gap-2"><span title={savedToday ? `Today's figures are recorded in your history (${dayStamp})` : "History is recorded automatically once your accounts load"} className="hidden items-center gap-2 rounded-lg px-3 py-2 text-xs md:flex"><span className={`h-2 w-2 rounded-full ${savedToday ? "bg-[#66c9a0]" : "bg-[#d7dde3]"}`} />{savedToday ? "History saved today" : "Saving history…"}</span><button onClick={() => setPanel("settings")} title={syncInfo.error ?? syncInfo.detail ?? "Sync settings"} aria-label={`Sync: ${syncInfo.text}`} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[#f7f8fa] sm:px-3"><span className={`h-2 w-2 shrink-0 rounded-full ${syncInfo.kind === "ok" ? "bg-[#66c9a0]" : syncInfo.kind === "err" ? "bg-[#e07a6f]" : syncInfo.kind === "warn" || syncInfo.kind === "busy" ? "bg-[#e8c98f]" : "bg-[#d7dde3]"}`} /><span className="hidden sm:inline">{syncInfo.text}</span></button><DataMenu importFolder={importAccountHistory} importHistoryFiles={importAccountHistory} importPositions={importCsv} importBackup={importBackup} openExport={() => setPanel("export")} downloadTemplate={() => downloadFile("account-history-template.csv", "Date,Balance,Account\n2026-01-31,8420,checking\n", "text/csv")} openSettings={() => setPanel("settings")} /></div></div></header>
+    <header className="border-b border-[#e7ebef] bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5"><div className="flex min-w-0 items-center gap-3"><div className="shrink-0 rounded-xl bg-[#17212b] p-2 text-white"><TrendingUp size={20} /></div><div className="min-w-0"><div className="truncate text-base font-bold sm:text-lg">Net Worth Tracker</div><div className="hidden text-xs text-[#718096] sm:block">Your private wealth dashboard</div></div></div><div className="flex shrink-0 items-center gap-1 text-sm text-[#718096] sm:gap-2"><span title={savedToday ? `Today's figures are recorded in your history (${dayStamp})` : "History is recorded automatically once your accounts load"} className="hidden items-center gap-2 rounded-lg px-3 py-2 text-xs md:flex"><span className={`h-2 w-2 rounded-full ${savedToday ? "bg-[#66c9a0]" : "bg-[#d7dde3]"}`} />{savedToday ? "History saved today" : "Saving history…"}</span><button onClick={() => setPanel("settings")} title={syncInfo.error ?? syncInfo.detail ?? "Sync settings"} aria-label={`Sync: ${syncInfo.text}`} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[#f7f8fa] sm:px-3"><span className={`h-2 w-2 shrink-0 rounded-full ${syncInfo.kind === "ok" ? "bg-[#66c9a0]" : syncInfo.kind === "err" ? "bg-[#e07a6f]" : syncInfo.kind === "warn" || syncInfo.kind === "busy" ? "bg-[#e8c98f]" : "bg-[#d7dde3]"}`} /><span className="hidden sm:inline">{syncInfo.text}</span></button><DataMenu importFolder={importAccountHistory} importHistoryFiles={importAccountHistory} importPositions={importCsv} importBackup={importBackup} openExport={() => setPanel("export")} openRestore={() => setPanel("restore")} downloadTemplate={() => downloadFile("account-history-template.csv", "Date,Balance,Account\n2026-01-31,8420,checking\n", "text/csv")} openSettings={() => setPanel("settings")} /></div></div></header>
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8"><div className="mb-6"><p className="mb-1 text-sm text-[#718096]">{greeting()}</p><h1 className="text-3xl font-bold tracking-tight">Your net worth</h1></div>
       <div className="mb-7 grid items-start gap-4 md:grid-cols-3"><div className="md:col-span-2 min-w-0">{focusAccount ? <NetWorthChart key={focusAccount.id} series={inReal(accountSeries)} range={chartRange} onRangeChange={setChartRange} label={focusIsDebt ? `${focusAccount.name} owed` : focusAccount.name} goodWhenDown={focusIsDebt} onBack={() => setFocusAccountId(null)} note={chartNote} actions={realToggle} /> : <NetWorthChart series={inReal(netWorthSeries)} range={chartRange} onRangeChange={setChartRange} note={chartNote} actions={realToggle} />}</div><div className="card p-6"><p className="text-sm text-[#718096]">Assets minus liabilities</p><div className="mt-5 space-y-4"><Metric label="Total assets" value={money(assets)} color="#66c9a0" /><Metric label="Total liabilities" value={money(debts)} color="#ee9b8c" /></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-[#f0f2f4]"><div className="bar h-full" style={{ width: `${Math.min(100, assets / Math.max(1, assets + debts) * 100)}%` }} /></div></div></div>
       {loadFailed && <div className="mb-6 rounded-xl border border-[#e0a3a0] bg-[#fdecea] p-4 text-sm"><p className="font-semibold text-[#8a2f2a]">Saved data could not be read</p><p className="mt-1 text-[#8a2f2a]">The demo dataset is shown below and <strong>nothing will be saved</strong> until this is resolved, so your stored data is left intact. The unreadable copy was preserved under the <code>nest-egg-data.corrupt</code> browser key. Re-import from your data folder to rebuild.</p></div>}
       <nav className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-white p-1 shadow-sm">{([["accounts", "Accounts & debts"], ["holdings", "Holdings"], ["allocation", "Allocation"], ["forecast", "Forecast"], ["goals", "Goals"]] as const).map(([value, label]) => <button key={value} onClick={() => setTab(value)} className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium ${tab === value ? "tab-active" : "tab"}`}>{label}</button>)}</nav>
-      {tab === "accounts" && <Accounts data={data} assets={assets} open={(kind, item) => { setModal(kind); setEditing(item ?? null); }} remove={remove} focus={focusOnAccount} focusedId={focusAccountId} catchUp={catchUpLiability} />}
+      {tab === "accounts" && <Accounts data={data} assets={assets} open={(kind, item) => { setModal(kind); setEditing(item ?? null); }} remove={remove} focus={focusOnAccount} focusedId={focusAccountId} catchUp={catchUpLiability} confirm={confirmBalance} />}
       {tab === "holdings" && <Holdings data={data} refresh={() => void syncPrices()} pricing={pricing} open={(item) => { setModal("holding"); setEditing(item ?? null); }} openTicker={setTickerEdit} remove={remove} />}
       {tab === "allocation" && <AllocationTab data={data} setClass={setAssetClass} />}
       {tab === "forecast" && <Forecast data={data} real={real} inflation={inflation} setReal={toggleReal} setInflation={setInflation} />}
@@ -728,6 +750,7 @@ export default function Home() {
     {folderPreview && <Modal title={folderPreview.title} close={() => { if (!importing) setFolderPreview(null); }}><div className="space-y-4"><p className="text-sm text-[#718096]">The following CSV files are ready to merge. Accounts and dates that are not present in the import are left untouched.</p><div className="grid grid-cols-3 gap-2"><div className="rounded-lg bg-[#f7f8fa] p-3 text-center"><strong className="block text-xl">{folderPreview.files.length}</strong><span className="text-xs text-[#718096]">files</span></div><div className="rounded-lg bg-[#f7f8fa] p-3 text-center"><strong className="block text-xl">{folderPreview.names.length}</strong><span className="text-xs text-[#718096]">accounts</span></div><div className="rounded-lg bg-[#f7f8fa] p-3 text-center"><strong className="block text-xl">{folderPreview.rows.length.toLocaleString()}</strong><span className="text-xs text-[#718096]">rows</span></div></div>{importConflicts && importConflicts.changed > 0 ? <div className="rounded-lg border border-[#e8c98f] bg-[#fdf6e7] p-3 text-sm"><p className="font-semibold text-[#8a6417]">Warning: {importConflicts.changed.toLocaleString()} existing dated balance{importConflicts.changed === 1 ? "" : "s"} will be overwritten</p><p className="mt-1 text-[#8a6417]">Dates {importConflicts.earliest} to {importConflicts.latest} already hold a different value and will be replaced by the imported numbers. This cannot be undone.</p><ul className="mt-2 space-y-0.5 text-xs text-[#8a6417]">{importConflicts.accounts.slice(0, 5).map(([name, count]) => <li key={name}>{name}: {count.toLocaleString()} date{count === 1 ? "" : "s"}</li>)}{importConflicts.accounts.length > 5 && <li>+{importConflicts.accounts.length - 5} more accounts</li>}</ul></div> : <p className="rounded-lg bg-[#eef6f2] p-3 text-sm text-[#2f8d68]">No existing values will be changed{importConflicts && importConflicts.identical > 0 ? `; ${importConflicts.identical.toLocaleString()} rows already match` : ""}.</p>}<div className="max-h-28 overflow-y-auto rounded-lg border border-[#e7ebef] p-3 text-sm">{folderPreview.files.map(file => <div key={file} className="py-1 text-[#718096]">{file}</div>)}</div>{importing && <p className="rounded-lg bg-[#eef6f2] p-3 text-sm text-[#2f8d68]">Importing and saving {folderPreview.rows.length.toLocaleString()} rows...</p>}<div className="flex justify-end gap-2"><button disabled={importing} onClick={() => setFolderPreview(null)} className="rounded-lg border border-[#e7ebef] px-4 py-2 text-sm disabled:opacity-50">Cancel</button><button disabled={importing} onClick={confirmDataFolderImport} className={`rounded-lg px-4 py-2 text-sm text-white disabled:opacity-50 ${importConflicts && importConflicts.changed > 0 ? "bg-[#b9762f]" : "bg-[#17212b]"}`}>{importing ? "Importing..." : importConflicts && importConflicts.changed > 0 ? "Overwrite and import" : "Confirm import"}</button></div></div></Modal>}
     {tickerEdit && <Modal title={`${tickerEdit} expected return`} close={() => setTickerEdit(null)}><TickerForm ticker={tickerEdit} data={data} save={saveTickerReturn} /></Modal>}
     {panel === "settings" && <Modal wide title="Settings" close={() => setPanel(null)}><SettingsForm settings={settings} status={syncInfo} onSave={saveAppSettings} onSyncNow={() => void runSync(true)} onDisconnect={disconnectSync} /></Modal>}
+    {panel === "restore" && <Modal wide title="Restore an earlier version" close={() => setPanel(null)}><RestorePanel github={settings.github} current={data} restore={(restored, savedAt) => { setLoadFailed(false); setData(restored); setPanel(null); flash(`Restored the version saved ${new Date(savedAt).toLocaleString()}`); }} /></Modal>}
     {panel === "export" && <Modal wide title="Export data" close={() => setPanel(null)}><ExportPanel data={data} exportPositions={exportCsv} exportBackup={exportBackup} notify={flash} /></Modal>}
     {modal && <Modal wide={modal === "account"} title={`${editing ? "Edit" : "Add"} ${modal}`} close={closeModal}>{modal === "account" && <AccountForm item={editing as Account | null} data={data} save={saveAccount} />}{modal === "liability" && <LiabilityForm item={editing as Liability | null} save={saveLiability} />}{modal === "holding" && <HoldingForm item={editing as Holding | null} data={data} save={saveHolding} />}</Modal>}
   </main>;
@@ -751,7 +774,7 @@ function sortAccounts(list: Account[], sort: AccountSort, holdings: Holding[]) {
     return sort === "balance-asc" ? diff : -diff;
   });
 }
-function Accounts({ data, assets, open, remove, focus, focusedId, catchUp }: { data: TrackerData; assets: number; open: (kind: "account" | "liability" | "holding", item?: Account | Liability) => void; remove: (kind: "accounts" | "liabilities", id: string) => void; focus: (item: Account | Liability) => void; focusedId: string | null; catchUp: (liability: Liability, balance: number) => void }) {
+function Accounts({ data, assets, open, remove, focus, focusedId, catchUp, confirm }: { data: TrackerData; assets: number; open: (kind: "account" | "liability" | "holding", item?: Account | Liability) => void; remove: (kind: "accounts" | "liabilities", id: string) => void; focus: (item: Account | Liability) => void; focusedId: string | null; catchUp: (liability: Liability, balance: number) => void; confirm: (kind: "accounts" | "liabilities", id: string) => void }) {
   const [sort, setSort] = useState<AccountSort>("balance-desc");
   /** Newest date a balance is known true: the stamped edit date, else its latest imported snapshot. */
   const liabilityDates = useMemo(() => {
@@ -763,14 +786,20 @@ function Accounts({ data, assets, open, remove, focus, focusedId, catchUp }: { d
     return latest;
   }, [data.accountSnapshots]);
   const liabilityAsOf = (liability: Liability) => liability.balanceAsOf ?? liabilityDates.get(liability.id);
+  const now = today();
+  const accountStale = (account: Account) => isManualAccount(account, data.holdings) ? staleness(account, data.accountSnapshots ?? [], now, staleLimit(account)) : null;
+  const debtStale = (liability: Liability) => staleness(liability, data.accountSnapshots ?? [], now, STALE_DAYS);
+  const staleNames = [...data.accounts.filter(account => accountStale(account)).map(account => account.name), ...data.liabilities.filter(liability => debtStale(liability)).map(liability => liability.name)];
+  const staleLine = (info: Staleness, kind: "accounts" | "liabilities", itemId: string) => <div className="flex flex-wrap items-center justify-between gap-2 pb-3 text-xs text-[#8a6417]"><span>Not updated since {parseIsoLabel(info.asOf)} ({info.days} days). Edit it, or confirm it&apos;s unchanged.</span><button onClick={() => confirm(kind, itemId)} className="rounded-lg border border-[#ecd9ad] px-2 py-1 font-medium hover:bg-[#fdf6e7]">Still correct</button></div>;
   const debts = data.liabilities.reduce((sum, liability) => sum + safeNumber(liability.balance), 0);
   const largest = [...data.holdings].sort((a, b) => safeNumber(b.quantity) * safeNumber(b.price) - safeNumber(a.quantity) * safeNumber(a.price)).slice(0, 6);
   const property = sortAccounts(data.accounts.filter(account => account.type === "property"), sort, data.holdings);
   const others = sortAccounts(data.accounts.filter(account => account.type !== "property"), sort, data.holdings);
   const propertyTotal = property.reduce((sum, account) => sum + accountTotal(account, data.holdings), 0);
-  const accountRow = (a: Account) => { const linked = data.holdings.filter(holding => holding.accountId === a.id); const gain = unrealized(linked); return <Row note={a.cashConfigured && gain.counted > 0 ? <><GainText gain={gain.gain} percent={gain.percent} /> <span className="text-[#718096]">unrealized</span></> : undefined} key={a.id} title={a.name} subtitle={`${a.institution} · ${money(safeNumber(a.balance))} ${a.type === "property" ? "value" : "cash"}${linked.length ? ` + ${linked.length} holding${linked.length === 1 ? "" : "s"}` : ""}`} value={money(accountTotal(a, data.holdings))} edit={() => open("account", a)} trash={() => remove("accounts", a.id)} select={() => focus(a)} selected={focusedId === a.id} />; };
+  const accountRow = (a: Account) => { const linked = data.holdings.filter(holding => holding.accountId === a.id); const gain = unrealized(linked); const stale = accountStale(a); return <div key={a.id}><Row note={a.cashConfigured && gain.counted > 0 ? <><GainText gain={gain.gain} percent={gain.percent} /> <span className="text-[#718096]">unrealized</span></> : undefined} key={a.id} title={a.name} subtitle={`${a.institution} · ${money(safeNumber(a.balance))} ${a.type === "property" ? "value" : "cash"}${linked.length ? ` + ${linked.length} holding${linked.length === 1 ? "" : "s"}` : ""}`} value={money(accountTotal(a, data.holdings))} edit={() => open("account", a)} trash={() => remove("accounts", a.id)} select={() => focus(a)} selected={focusedId === a.id} />{stale && staleLine(stale, "accounts", a.id)}</div>; };
   const sortControl = <label className="flex items-center gap-2 text-xs text-[#718096]"><span>Sort</span><select aria-label="Sort accounts" value={sort} onChange={event => setSort(event.target.value as AccountSort)} className="rounded-lg border border-[#dfe5e9] px-2 py-1 text-xs">{accountSortOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>;
   return <div className="space-y-5">
+    {staleNames.length > 0 && <p className="rounded-lg bg-[#fdf6e7] p-3 text-sm text-[#8a6417]">{staleNames.length === 1 ? "1 balance hasn't" : `${staleNames.length} balances haven't`} been updated in a while: {staleNames.join(", ")}.</p>}
     <div className="grid items-start gap-5 lg:grid-cols-2">
       <ListCard title="Accounts" icon={<Landmark size={18} />} add={() => open("account")}>
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-[#718096]">Cash plus linked holdings at current prices. Select an account to chart its history above.</p>{sortControl}</div>
@@ -783,9 +812,9 @@ function Accounts({ data, assets, open, remove, focus, focusedId, catchUp }: { d
         </ListCard>
         <ListCard title="Liabilities" icon={<ArrowDownToLine size={18} />} add={() => open("liability")}>
           <div className="mb-1 flex justify-between text-sm"><span className="text-[#718096]">Total owed</span><strong className="text-[#b95d57]">{money(debts)}</strong></div>
-          <div className="divide-y divide-[#eef1f4]">{data.liabilities.map(l => { const asOf = liabilityAsOf(l); const projected = asOf ? expectedBalance(l, asOf, today()) : null; return <div key={l.id}>
+          <div className="divide-y divide-[#eef1f4]">{data.liabilities.map(l => { const asOf = liabilityAsOf(l); const projected = asOf ? expectedBalance(l, asOf, today()) : null; const catchUpShown = Boolean(projected && Math.abs(projected.balance - safeNumber(l.balance)) >= 1); const stale = catchUpShown ? null : debtStale(l); return <div key={l.id}>
             <Row title={l.name} subtitle={`${l.institution} · ${l.rate}% APR`} value={money(safeNumber(l.balance))} edit={() => open("liability", l)} trash={() => remove("liabilities", l.id)} select={() => focus(l)} selected={focusedId === l.id} />
-            {projected && Math.abs(projected.balance - safeNumber(l.balance)) >= 1 && <div className="flex flex-wrap items-center justify-between gap-2 pb-3 text-xs text-[#718096]"><span>Balance is from {asOf}. After {projected.months} scheduled payment{projected.months === 1 ? "" : "s"} it should be about <strong className="text-[#3f4a56]">{money(projected.balance)}</strong>.</span><button onClick={() => catchUp(l, projected.balance)} className="rounded-lg border border-[#e7ebef] px-2 py-1 font-medium text-[#3f4a56] hover:bg-[#f7f8fa]">Apply</button></div>}
+            {stale && staleLine(stale, "liabilities", l.id)}{projected && catchUpShown && <div className="flex flex-wrap items-center justify-between gap-2 pb-3 text-xs text-[#718096]"><span>Balance is from {asOf}. After {projected.months} scheduled payment{projected.months === 1 ? "" : "s"} it should be about <strong className="text-[#3f4a56]">{money(projected.balance)}</strong>.</span><button onClick={() => catchUp(l, projected.balance)} className="rounded-lg border border-[#e7ebef] px-2 py-1 font-medium text-[#3f4a56] hover:bg-[#f7f8fa]">Apply</button></div>}
           </div>; })}</div>
         </ListCard>
         <ListCard title="Top holdings" icon={<TrendingUp size={18} />} add={() => open("holding")}>
