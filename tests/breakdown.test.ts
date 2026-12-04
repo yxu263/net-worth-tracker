@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeBreakdown, MAX_NAMED } from "@/lib/change-breakdown";
+import { changeBreakdown, MIN_NAMED } from "@/lib/change-breakdown";
 import { buildNetWorthSeries, sliceSeries } from "@/lib/history";
 import { mergeData } from "@/lib/backup";
 import { applyTransfer } from "@/lib/transfers";
@@ -42,7 +42,7 @@ describe("net worth change breakdown", () => {
     const accountSnapshots = moves.flatMap((move, i) => [{ accountId: `a${i}`, date: "2026-01-01", balance: 10_000 }, { accountId: `a${i}`, date: "2026-02-01", balance: 10_000 + move }]);
     const result = changeBreakdown({ accounts, liabilities: [], holdings: [], snapshots: [], accountSnapshots }, "all")!;
     expect(result.lines[0]).toMatchObject({ label: "A0", value: -9_000 });
-    expect(result.lines).toHaveLength(MAX_NAMED + 1);
+    expect(result.lines).toHaveLength(MIN_NAMED + 1);
     const others = result.lines.at(-1)!;
     expect(others.label).toBe("4 other accounts");
     expect(others.value).toBe(2_100);
@@ -96,10 +96,31 @@ describe("net worth change breakdown", () => {
     expect(sum(result)).toBeCloseTo(result.total, 6);
   });
 
-  it("does not pair moves that differ by more than the tolerance", () => {
+  it("names more than five accounts when each moved at least 10% of all movement", () => {
+    const accounts = Array.from({ length: 7 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, institution: "", type: "cash" as const, balance: 0, color: "" }));
+    const moves = [1_500, -1_400, 1_300, 1_200, 1_100, 1_000, 100];
+    const accountSnapshots = moves.flatMap((move, i) => [{ accountId: `a${i}`, date: "2026-01-01", balance: 10_000 }, { accountId: `a${i}`, date: "2026-02-01", balance: 10_000 + move }]);
+    const result = changeBreakdown({ accounts, liabilities: [], holdings: [], snapshots: [], accountSnapshots }, "all")!;
+    expect(result.lines.map(line => line.label)).toEqual(["A0", "A1", "A2", "A3", "A4", "A5", "A6"]);
+  });
+
+  it("asks about a same-day pair 1-3% apart and remembers the answer", () => {
+    const sample = moving();
+    sample.accountSnapshots = sample.accountSnapshots.map(row => row.accountId === "new" && row.date === "2026-02-03" ? { ...row, date: "2026-02-01", balance: 97_000 } : row);
+    const asked = changeBreakdown(sample, "all")!;
+    expect(asked.detected).toBe(0);
+    expect(asked.pending).toEqual([{ fromId: "old", toId: "new", fromName: "Old brokerage", toName: "New brokerage", date: "2026-02-01", out: 99_000, in: 97_000 }]);
+    const yes = changeBreakdown({ ...sample, transfers: [{ id: "y", date: "2026-02-01", fromId: "old", toId: "new", amount: 97_000 }] }, "all")!;
+    expect([yes.pending.length, yes.recorded, yes.moved]).toEqual([0, 1, 97_000]);
+    const no = changeBreakdown({ ...sample, transfers: [{ id: "n", date: "2026-02-01", fromId: "old", toId: "new", amount: 97_000, ignored: true }] }, "all")!;
+    expect([no.pending.length, no.recorded, no.moved]).toEqual([0, 0, 0]);
+  });
+
+  it("neither counts nor asks about pairs too far apart", () => {
     const sample = moving();
     sample.accountSnapshots = sample.accountSnapshots.map(row => row.accountId === "new" && row.date === "2026-02-03" ? { ...row, balance: 90_000 } : row);
-    expect(changeBreakdown(sample, "all")!.detected).toBe(0);
+    const result = changeBreakdown(sample, "all")!;
+    expect([result.detected, result.pending.length]).toEqual([0, 0]);
   });
 
   it("applies Move funds to both balances and leaves it out exactly", () => {

@@ -16,7 +16,8 @@ export type Holding = { id: string; accountId: string; ticker: string; quantity:
 export type Snapshot = { date: string; assets: number; liabilities: number; netWorth: number };
 export type AccountSnapshot = { accountId: string; date: string; balance: number };
 /** Money moved between two of your own accounts (or from an account to a debt). It changes no net worth, so What changed leaves it out. */
-export type Transfer = { id: string; date: string; fromId: string; toId: string; amount: number };
+/** `ignored` records that the user said a suggested pair was not a transfer, so it is not suggested again. */
+export type Transfer = { id: string; date: string; fromId: string; toId: string; amount: number; ignored?: boolean };
 /** `account` targets one account's balance; `debtFree` targets a liability reaching zero, measured from `startValue`. */
 export type Goal = { id: string; name: string; kind: "netWorth" | "account" | "debtFree"; target: number; accountId?: string; targetDate?: string; startValue?: number };
 /** Per-id deletion marker so a delete on one device is not undone by merging with another. The newest marker wins; `gone: false` records a later re-creation. */

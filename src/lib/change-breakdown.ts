@@ -4,17 +4,21 @@ import type { TrackerData } from "./types";
 import { money, safeNumber } from "./values";
 
 export type ChangeLine = { key: string; label: string; value: number; note?: string };
-export type ChangeBreakdown = { start: string; end: string; total: number; lines: ChangeLine[]; moved: number; recorded: number; detected: number };
+/** A fall and a same-day rise that are close but not close enough to count without asking. Amounts are nominal. */
+export type PendingTransfer = { fromId: string; toId: string; fromName: string; toName: string; date: string; out: number; in: number };
+export type ChangeBreakdown = { start: string; end: string; total: number; lines: ChangeLine[]; moved: number; recorded: number; detected: number; pending: PendingTransfer[] };
 
-/** Most accounts listed by name; the rest are grouped into one "Other accounts" line. */
-export const MAX_NAMED = 5;
-/** Accounts that moved less than this share of all movement are grouped, even if there is room. */
-export const MIN_SHARE = 0.05;
+/** The biggest movers always listed by name. */
+export const MIN_NAMED = 5;
+/** Beyond those, accounts that moved at least this share of all movement are also named; the rest are grouped into "Other accounts". */
+export const MIN_SHARE = 0.1;
 /** An unrecorded transfer is a fall in one account matched by a rise in another of at least this
  * size, within this share of each other, recorded no more than this many days apart. */
 export const TRANSFER_MIN = 500;
 export const TRANSFER_TOLERANCE = 0.01;
 export const TRANSFER_DAYS = 3;
+/** A same-day fall and rise that differ by more than TRANSFER_TOLERANCE but no more than this share are offered for the user to confirm. */
+export const TRANSFER_ASK = 0.03;
 
 /**
  * Splits the change in net worth over a chart range by account. Each account and debt is
@@ -25,7 +29,9 @@ export const TRANSFER_DAYS = 3;
  *
  * Money moved between your own accounts is not a gain or a loss, so it is left out of each
  * account's change: transfers recorded with Move funds exactly, plus any fall in one account
- * matched by an equal rise in another a few days apart (for balances edited by hand).
+ * matched by an equal rise in another a few days apart (for balances edited by hand). A same-day
+ * pair that is close but outside that margin is returned as `pending` for the user to decide;
+ * the answer is saved as a transfer, or as an ignored one so it is not asked again.
  *
  * The first and last days and the total come from the same series the chart draws, and
  * `convert` (today's dollars, when on) is applied to every balance, so the card always
@@ -71,7 +77,7 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   let recorded = 0;
   for (const transfer of data.transfers ?? []) {
     const amount = safeNumber(transfer?.amount);
-    if (!(amount > 0) || !(transfer.date > start && transfer.date <= anchor) || !byId.has(transfer.fromId) || !byId.has(transfer.toId)) continue;
+    if (transfer?.ignored || !(amount > 0) || !(transfer.date > start && transfer.date <= anchor) || !byId.has(transfer.fromId) || !byId.has(transfer.toId)) continue;
     move(transfer.fromId, transfer.toId, amount, transfer.date);
     recorded += 1;
     for (const step of steps) if (step.date === transfer.date) step.value += step.id === transfer.fromId ? amount : step.id === transfer.toId ? -amount : 0;
@@ -83,8 +89,20 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
       .sort((a, b) => Math.abs(a.value + fall.value) - Math.abs(b.value + fall.value))[0];
     if (!match) continue;
     match.used = true;
+    fall.used = true;
     move(fall.id, match.id, Math.min(match.value, -fall.value), match.date);
     detected += 1;
+  }
+  const declined = new Set((data.transfers ?? []).filter(transfer => transfer?.ignored).map(transfer => `${transfer.fromId}|${transfer.toId}|${transfer.date}`));
+  const pending: PendingTransfer[] = [];
+  for (const fall of falls) {
+    if (fall.used) continue;
+    const match = steps.filter(rise => !rise.used && rise.id !== fall.id && rise.value >= TRANSFER_MIN && rise.date === fall.date && Math.abs(rise.value + fall.value) <= TRANSFER_ASK * -fall.value && !declined.has(`${fall.id}|${rise.id}|${fall.date}`))
+      .sort((a, b) => Math.abs(a.value + fall.value) - Math.abs(b.value + fall.value))[0];
+    if (!match) continue;
+    match.used = true;
+    fall.used = true;
+    pending.push({ fromId: fall.id, toId: match.id, fromName: names.get(fall.id) ?? "Removed account", toName: names.get(match.id) ?? "Removed account", date: fall.date, out: -fall.value, in: match.value });
   }
 
   const changes: ChangeLine[] = [];
@@ -101,7 +119,7 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   changes.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 
   const gross = changes.reduce((sum, line) => sum + Math.abs(line.value), 0);
-  let named = changes.filter((line, index) => index < MAX_NAMED && Math.abs(line.value) >= gross * MIN_SHARE);
+  let named = changes.filter((line, index) => index < MIN_NAMED || Math.abs(line.value) >= gross * MIN_SHARE);
   let rest = changes.slice(named.length);
   if (rest.length === 1) { named = changes; rest = []; }
   const lines = [...named];
@@ -116,5 +134,5 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   const gap = total - changes.reduce((sum, line) => sum + line.value, 0);
   if (Math.abs(gap) >= 0.5) lines.push({ key: "saved", label: "Saved totals", value: gap, note: "difference from net worth totals saved without account detail" });
   const movedTotal = [...moved.values()].reduce((sum, value) => sum + Math.max(0, value), 0);
-  return { start, end: anchor, total, lines, moved: movedTotal, recorded, detected };
+  return { start, end: anchor, total, lines, moved: movedTotal, recorded, detected, pending };
 }
