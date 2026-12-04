@@ -165,3 +165,21 @@ export function TickerForm({ ticker, data, save }: { ticker: string; data: Track
     <FormActions />
   </form>;
 }
+/** Picks where money comes from and goes to. Moving to a debt pays it down. */
+export function MoveFundsForm({ data, save }: { data: TrackerData; save: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const accounts = data.accounts.filter(account => account.type !== "property");
+  const [fromId, setFromId] = useState(accounts[0]?.id ?? "");
+  const [toId, setToId] = useState(accounts.find(account => account.id !== fromId)?.id ?? "");
+  const from = data.accounts.find(account => account.id === fromId);
+  const debt = data.liabilities.find(item => item.id === toId);
+  return <form onSubmit={save}>
+    <FormRow label="From" id="field-fromId"><select id="field-fromId" name="fromId" value={fromId} onChange={event => setFromId(event.target.value)} className={inputClass}>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></FormRow>
+    <FormRow label="To" id="field-toId"><select id="field-toId" name="toId" value={toId} onChange={event => setToId(event.target.value)} className={inputClass}>
+      <optgroup label="Accounts">{accounts.filter(account => account.id !== fromId).map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</optgroup>
+      {data.liabilities.length > 0 && <optgroup label="Pay down a debt">{data.liabilities.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}
+    </select></FormRow>
+    <Field label="Amount ($)" name="amount" type="number" min="0" />
+    <p className="mb-3 text-xs text-[#718096] sm:pl-[11.75rem]">Both balances are updated today{from?.cashConfigured && data.holdings.some(holding => holding.accountId === from.id) ? `; the money comes out of ${from.name}'s cash (${money(safeNumber(from.balance))})` : ""}{debt ? `; ${debt.name} has ${money(safeNumber(debt.balance))} owed` : ""}. What changed leaves the move out, since it doesn&apos;t change net worth.</p>
+    <FormActions />
+  </form>;
+}

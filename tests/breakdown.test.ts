@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { changeBreakdown, MAX_NAMED } from "@/lib/change-breakdown";
 import { buildNetWorthSeries, sliceSeries } from "@/lib/history";
+import { mergeData } from "@/lib/backup";
+import { applyTransfer } from "@/lib/transfers";
 import type { TrackerData } from "@/lib/types";
 
 const data = (extra: Partial<TrackerData> = {}): TrackerData => ({
@@ -64,5 +66,60 @@ describe("net worth change breakdown", () => {
   it("starts at the first record for all time and needs a span", () => {
     expect(changeBreakdown(data(), "all")!.start).toBe("2025-06-01");
     expect(changeBreakdown(data({ accountSnapshots: [] }), "30d")).toBeNull();
+  });
+
+  const moving = (): TrackerData => ({
+    accounts: [
+      { id: "old", name: "Old brokerage", institution: "", type: "investment", balance: 0, color: "" },
+      { id: "new", name: "New brokerage", institution: "", type: "investment", balance: 0, color: "" },
+      { id: "chk", name: "Checking", institution: "", type: "cash", balance: 5_000, color: "", cashConfigured: true }
+    ],
+    liabilities: [{ id: "car", name: "Car", institution: "", balance: 3_000, rate: 5 }],
+    holdings: [], snapshots: [],
+    accountSnapshots: [
+      { accountId: "old", date: "2026-01-01", balance: 100_000 },
+      { accountId: "chk", date: "2026-01-01", balance: 5_000 },
+      { accountId: "car", date: "2026-01-01", balance: -3_000 },
+      { accountId: "old", date: "2026-02-01", balance: 1_000 },
+      { accountId: "new", date: "2026-02-03", balance: 99_500 },
+      { accountId: "old", date: "2026-03-01", balance: 1_100 },
+      { accountId: "new", date: "2026-03-01", balance: 101_000 }
+    ]
+  });
+
+  it("leaves out an unrecorded transfer to a new account", () => {
+    const result = changeBreakdown(moving(), "all")!;
+    expect(result.detected).toBe(1);
+    expect(result.moved).toBe(99_000);
+    expect(result.lines.map(line => [line.label, Math.round(line.value)])).toEqual([["New brokerage", 2_000], ["Old brokerage", 100]]);
+    expect(result.lines[0].note).toBe("newly tracked \u00b7 excludes $99,000 moved in");
+    expect(sum(result)).toBeCloseTo(result.total, 6);
+  });
+
+  it("does not pair moves that differ by more than the tolerance", () => {
+    const sample = moving();
+    sample.accountSnapshots = sample.accountSnapshots.map(row => row.accountId === "new" && row.date === "2026-02-03" ? { ...row, balance: 90_000 } : row);
+    expect(changeBreakdown(sample, "all")!.detected).toBe(0);
+  });
+
+  it("applies Move funds to both balances and leaves it out exactly", () => {
+    let sample = applyTransfer(moving(), { id: "t1", date: "2026-03-01", fromId: "chk", toId: "car", amount: 5_000 });
+    expect(sample.liabilities[0].balance).toBe(0);
+    expect(sample.accounts[2].balance).toBe(2_000);
+    expect(sample.transfers).toEqual([{ id: "t1", date: "2026-03-01", fromId: "chk", toId: "car", amount: 3_000 }]);
+    expect(sample.accountSnapshots).toContainEqual({ accountId: "car", date: "2026-03-01", balance: -0 });
+    sample = applyTransfer(sample, { id: "t2", date: "2026-03-01", fromId: "chk", toId: "chk", amount: 10 });
+    expect(sample.transfers).toHaveLength(1);
+    const result = changeBreakdown(sample, "all")!;
+    expect(result.recorded).toBe(1);
+    expect(result.lines.find(line => line.label === "Car")).toBeUndefined();
+    expect(result.lines.find(line => line.label === "Checking")).toBeUndefined();
+    expect(sum(result)).toBeCloseTo(result.total, 6);
+  });
+
+  it("keeps transfers from both devices when syncing", () => {
+    const a = { ...moving(), transfers: [{ id: "t1", date: "2026-03-01", fromId: "chk", toId: "car", amount: 1 }] };
+    const b = { ...moving(), transfers: [{ id: "t2", date: "2026-03-02", fromId: "chk", toId: "car", amount: 2 }] };
+    expect(mergeData(a, b, true).transfers?.map(item => item.id).sort()).toEqual(["t1", "t2"]);
   });
 });

@@ -1,14 +1,20 @@
+import { parseIso } from "./date";
 import { buildNetWorthSeries, sliceSeries, type RangeKey } from "./history";
 import type { TrackerData } from "./types";
 import { money, safeNumber } from "./values";
 
 export type ChangeLine = { key: string; label: string; value: number; note?: string };
-export type ChangeBreakdown = { start: string; end: string; total: number; lines: ChangeLine[] };
+export type ChangeBreakdown = { start: string; end: string; total: number; lines: ChangeLine[]; moved: number; recorded: number; detected: number };
 
 /** Most accounts listed by name; the rest are grouped into one "Other accounts" line. */
 export const MAX_NAMED = 5;
 /** Accounts that moved less than this share of all movement are grouped, even if there is room. */
 export const MIN_SHARE = 0.05;
+/** An unrecorded transfer is a fall in one account matched by a rise in another of at least this
+ * size, within this share of each other, recorded no more than this many days apart. */
+export const TRANSFER_MIN = 500;
+export const TRANSFER_TOLERANCE = 0.01;
+export const TRANSFER_DAYS = 3;
 
 /**
  * Splits the change in net worth over a chart range by account. Each account and debt is
@@ -16,6 +22,10 @@ export const MIN_SHARE = 0.05;
  * gains and losses alike, so a large drop is listed just like a large rise. The biggest movers
  * are named and the rest are summed into "Other accounts". Accounts first recorded inside the
  * range count from zero and are marked as newly tracked.
+ *
+ * Money moved between your own accounts is not a gain or a loss, so it is left out of each
+ * account's change: transfers recorded with Move funds exactly, plus any fall in one account
+ * matched by an equal rise in another a few days apart (for balances edited by hand).
  *
  * The first and last days and the total come from the same series the chart draws, and
  * `convert` (today's dollars, when on) is applied to every balance, so the card always
@@ -43,14 +53,49 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   const debts = new Set<string>();
   for (const liability of data.liabilities ?? []) { names.set(liability.id, liability.name || "Unnamed debt"); debts.add(liability.id); }
 
+  const days = (a: string, b: string) => Math.abs(parseIso(a).getTime() - parseIso(b).getTime()) / 86_400_000;
+  const steps: { id: string; date: string; value: number; used?: boolean }[] = [];
+  for (const [id, list] of byId) {
+    let previous = 0;
+    for (const row of [...list].sort((a, b) => a.date.localeCompare(b.date))) {
+      if (row.date > start) steps.push({ id, date: row.date, value: row.balance - previous });
+      previous = row.balance;
+    }
+  }
+  const moved = new Map<string, number>();
+  const move = (fromId: string, toId: string, amount: number, date: string) => {
+    const value = convert(amount, date);
+    moved.set(fromId, (moved.get(fromId) ?? 0) - value);
+    moved.set(toId, (moved.get(toId) ?? 0) + value);
+  };
+  let recorded = 0;
+  for (const transfer of data.transfers ?? []) {
+    const amount = safeNumber(transfer?.amount);
+    if (!(amount > 0) || !(transfer.date > start && transfer.date <= anchor) || !byId.has(transfer.fromId) || !byId.has(transfer.toId)) continue;
+    move(transfer.fromId, transfer.toId, amount, transfer.date);
+    recorded += 1;
+    for (const step of steps) if (step.date === transfer.date) step.value += step.id === transfer.fromId ? amount : step.id === transfer.toId ? -amount : 0;
+  }
+  let detected = 0;
+  const falls = steps.filter(step => step.value <= -TRANSFER_MIN).sort((a, b) => a.value - b.value);
+  for (const fall of falls) {
+    const match = steps.filter(rise => !rise.used && rise.id !== fall.id && rise.value >= TRANSFER_MIN && days(rise.date, fall.date) <= TRANSFER_DAYS && Math.abs(rise.value + fall.value) <= TRANSFER_TOLERANCE * -fall.value)
+      .sort((a, b) => Math.abs(a.value + fall.value) - Math.abs(b.value + fall.value))[0];
+    if (!match) continue;
+    match.used = true;
+    move(fall.id, match.id, Math.min(match.value, -fall.value), match.date);
+    detected += 1;
+  }
+
   const changes: ChangeLine[] = [];
   for (const [id, list] of byId) {
     const raw = balanceOn(list, start);
     const after = convert(balanceOn(list, anchor) ?? 0, anchor);
-    const value = raw === null ? after : after - convert(raw, start);
+    const shift = moved.get(id) ?? 0;
+    const value = (raw === null ? after : after - convert(raw, start)) - shift;
     if (Math.abs(value) < 0.5) continue;
     const isDebt = debts.has(id) || !names.has(id) && after <= 0 && (raw ?? 0) <= 0;
-    const notes = [raw === null ? "newly tracked" : "", isDebt ? value > 0 ? "debt paid down" : "debt grew" : ""].filter(Boolean);
+    const notes = [raw === null ? "newly tracked" : "", isDebt ? value > 0 ? "debt paid down" : "debt grew" : "", Math.abs(shift) >= 0.5 ? `excludes ${money(Math.abs(shift))} ${isDebt ? shift > 0 ? "paid from accounts" : "moved out" : shift > 0 ? "moved in" : "moved out"}` : ""].filter(Boolean);
     changes.push({ key: `account:${id}`, label: names.get(id) ?? (isDebt ? "Removed debt" : "Removed account"), value, note: notes.join(" \u00b7 ") || undefined });
   }
   changes.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
@@ -70,5 +115,6 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   const total = convert(points[points.length - 1].value, anchor) - convert(points[0].value, start);
   const gap = total - changes.reduce((sum, line) => sum + line.value, 0);
   if (Math.abs(gap) >= 0.5) lines.push({ key: "saved", label: "Saved totals", value: gap, note: "difference from net worth totals saved without account detail" });
-  return { start, end: anchor, total, lines };
+  const movedTotal = [...moved.values()].reduce((sum, value) => sum + Math.max(0, value), 0);
+  return { start, end: anchor, total, lines, moved: movedTotal, recorded, detected };
 }

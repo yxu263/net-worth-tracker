@@ -16,6 +16,7 @@ import { cpiLastMonth, inTodaysDollars } from "@/lib/inflation";
 import { fetchQuote, fetchQuotes } from "@/lib/pricing";
 import { type AppSettings, defaultSettings, loadSettings, loadSyncState, saveSettings, saveSyncState, syncConfigured, type SyncState, syncTarget } from "@/lib/settings";
 import { healFutureDates, snapshotCurrent, upsertAccountSnapshot, withSnapshot } from "@/lib/snapshots";
+import { applyTransfer } from "@/lib/transfers";
 import { findImportConflicts, normalizeName, parseCsvLine, parseSourceDate, type SourceHistoryRow, sourceIsDebt, sourceIsProperty } from "@/lib/source-import";
 import { type Account, type AccountType, type AssetClass, DEFAULT_INFLATION, demoData, type Goal, type Holding, type Liability, type TrackerData } from "@/lib/types";
 import { accountTotal, holdingValue, money, safeNumber } from "@/lib/values";
@@ -24,7 +25,7 @@ import AllocationTab from "@/components/allocation-tab";
 import DataMenu from "@/components/data-menu";
 import ExportPanel from "@/components/export-panel";
 import { Forecast } from "@/components/forecast-tab";
-import { AccountForm, HoldingForm, LiabilityForm, TickerForm } from "@/components/forms";
+import { AccountForm, HoldingForm, LiabilityForm, MoveFundsForm, TickerForm } from "@/components/forms";
 import GoalsTab from "@/components/goals-tab";
 import { Holdings } from "@/components/holdings-tab";
 import NetWorthChart from "@/components/net-worth-chart";
@@ -75,7 +76,7 @@ export default function Home() {
   const [real, setReal] = useState(false);
   useEffect(() => { setReal(window.localStorage.getItem("nwt-real-dollars") === "1"); }, []);
   const toggleReal = (next: boolean) => { setReal(next); window.localStorage.setItem("nwt-real-dollars", next ? "1" : "0"); };
-  const [modal, setModal] = useState<"account" | "liability" | "holding" | null>(null);
+  const [modal, setModal] = useState<"account" | "liability" | "holding" | "transfer" | null>(null);
   const [editing, setEditing] = useState<Account | Liability | Holding | null>(null);
   const [tickerEdit, setTickerEdit] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -364,6 +365,16 @@ export default function Home() {
     const liability: Liability = { id: previous?.id ?? id(), name: String(form.get("name")), institution: String(form.get("institution")), balance, rate: Number(form.get("rate")), monthlyPayment: Math.max(0, Number(form.get("monthlyPayment") ?? 0) || 0), extraMonthly: Math.max(0, Number(form.get("extraMonthly") ?? 0) || 0), balanceAsOf };
     setData(current => ({ ...current, liabilities: editing ? current.liabilities.map(item => item.id === liability.id ? liability : item) : [...current.liabilities, liability] })); closeModal();
   }
+  function saveTransfer(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const form = new FormData(event.currentTarget);
+    const fromId = String(form.get("fromId") ?? ""); const toId = String(form.get("toId") ?? "");
+    const amount = Number(form.get("amount"));
+    if (!fromId || !toId || fromId === toId || !(amount > 0)) { flash("Pick two different accounts and an amount above $0."); return; }
+    const names = new Map<string, string>([...data.accounts, ...data.liabilities].map(item => [item.id, item.name]));
+    setData(current => applyTransfer(current, { id: id(), date: today(), fromId, toId, amount }));
+    closeModal();
+    flash(`Moved ${money(amount)} from ${names.get(fromId)} to ${names.get(toId)}`);
+  }
   /** Records that an unchanged balance is still right, which clears its out-of-date reminder. */
   function confirmBalance(kind: "accounts" | "liabilities", itemId: string) {
     const date = today();
@@ -572,7 +583,7 @@ export default function Home() {
       {!focusAccount && breakdown && <ChangeBreakdownCard breakdown={breakdown} real={real} />}
       {loadFailed && <div className="mb-6 rounded-xl border border-[#e0a3a0] bg-[#fdecea] p-4 text-sm"><p className="font-semibold text-[#8a2f2a]">Saved data could not be read</p><p className="mt-1 text-[#8a2f2a]">The demo dataset is shown below and <strong>nothing will be saved</strong> until this is resolved, so your stored data is left intact. The unreadable copy was preserved under the <code>nest-egg-data.corrupt</code> browser key. Re-import from your data folder to rebuild.</p></div>}
       <nav className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-white p-1 shadow-sm">{([["accounts", "Accounts & debts"], ["holdings", "Holdings"], ["allocation", "Allocation"], ["forecast", "Forecast"], ["goals", "Goals"]] as const).map(([value, label]) => <button key={value} onClick={() => setTab(value)} className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium ${tab === value ? "tab-active" : "tab"}`}>{label}</button>)}</nav>
-      {tab === "accounts" && <Accounts data={data} assets={assets} open={(kind, item) => { setModal(kind); setEditing(item ?? null); }} remove={remove} focus={focusOnAccount} focusedId={focusAccountId} catchUp={catchUpLiability} confirm={confirmBalance} />}
+      {tab === "accounts" && <Accounts data={data} assets={assets} open={(kind, item) => { setModal(kind); setEditing(item ?? null); }} remove={remove} focus={focusOnAccount} focusedId={focusAccountId} catchUp={catchUpLiability} confirm={confirmBalance} move={() => { setModal("transfer"); setEditing(null); }} />}
       {tab === "holdings" && <Holdings data={data} refresh={() => void syncPrices()} pricing={pricing} open={(item) => { setModal("holding"); setEditing(item ?? null); }} openTicker={setTickerEdit} remove={remove} />}
       {tab === "allocation" && <AllocationTab data={data} setClass={setAssetClass} />}
       {tab === "forecast" && <Forecast data={data} real={real} inflation={inflation} setReal={toggleReal} setInflation={setInflation} />}
@@ -584,6 +595,6 @@ export default function Home() {
     {panel === "settings" && <Modal wide title="Settings" close={() => setPanel(null)}><SettingsForm settings={settings} status={syncInfo} onSave={saveAppSettings} onSyncNow={() => void runSync(true)} onDisconnect={disconnectSync} /></Modal>}
     {panel === "restore" && <Modal wide title="Restore an earlier version" close={() => setPanel(null)}><RestorePanel github={settings.github} current={data} restore={(restored, savedAt) => { setLoadFailed(false); setData(restored); setPanel(null); flash(`Restored the version saved ${new Date(savedAt).toLocaleString()}`); }} /></Modal>}
     {panel === "export" && <Modal wide title="Export data" close={() => setPanel(null)}><ExportPanel data={data} exportPositions={exportCsv} exportBackup={exportBackup} notify={flash} /></Modal>}
-    {modal && <Modal wide={modal === "account"} title={`${editing ? "Edit" : "Add"} ${modal}`} close={closeModal}>{modal === "account" && <AccountForm item={editing as Account | null} data={data} save={saveAccount} />}{modal === "liability" && <LiabilityForm item={editing as Liability | null} save={saveLiability} />}{modal === "holding" && <HoldingForm item={editing as Holding | null} data={data} save={saveHolding} />}</Modal>}
+    {modal && <Modal wide={modal === "account"} title={modal === "transfer" ? "Move funds" : `${editing ? "Edit" : "Add"} ${modal}`} close={closeModal}>{modal === "account" && <AccountForm item={editing as Account | null} data={data} save={saveAccount} />}{modal === "liability" && <LiabilityForm item={editing as Liability | null} save={saveLiability} />}{modal === "holding" && <HoldingForm item={editing as Holding | null} data={data} save={saveHolding} />}{modal === "transfer" && <MoveFundsForm data={data} save={saveTransfer} />}</Modal>}
   </main>;
 }

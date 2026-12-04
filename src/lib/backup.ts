@@ -1,4 +1,4 @@
-import type { AccountSnapshot, DeletionMarker, Goal, Snapshot, TrackerData } from "./types";
+import type { AccountSnapshot, DeletionMarker, Goal, Snapshot, TrackerData, Transfer } from "./types";
 
 /** File format shared by the JSON backup and the GitHub-synced data file. */
 export type DataEnvelope = { app: "nest-egg"; version: 1; updatedAt: string; data: TrackerData };
@@ -15,7 +15,7 @@ export function normalizeTrackerData(value: unknown): TrackerData {
   return {
     ...raw,
     accounts: list(raw.accounts), liabilities: list(raw.liabilities), holdings: list(raw.holdings),
-    snapshots: list(raw.snapshots), accountSnapshots: list(raw.accountSnapshots), goals: list(raw.goals),
+    snapshots: list(raw.snapshots), accountSnapshots: list(raw.accountSnapshots), goals: list(raw.goals), transfers: list(raw.transfers),
     deleted: raw.deleted && typeof raw.deleted === "object" && !Array.isArray(raw.deleted) ? raw.deleted : {}
   };
 }
@@ -79,6 +79,7 @@ export function mergeData(local: TrackerData, remote: TrackerData, localWins: bo
     liabilities: unionBy(loser.liabilities ?? [], winner.liabilities ?? [], byId).filter(item => alive(item.id)),
     holdings: unionBy(loser.holdings ?? [], winner.holdings ?? [], byId).filter(item => alive(item.id) && alive(item.accountId)),
     goals: unionBy<Goal>(loser.goals ?? [], winner.goals ?? [], byId).filter(item => alive(item.id)),
+    transfers: unionBy<Transfer>(loser.transfers ?? [], winner.transfers ?? [], byId).filter(item => alive(item.id)),
     snapshots, accountSnapshots, deleted,
     lastPriceSync: latest(local.lastPriceSync, remote.lastPriceSync),
     lastPriceSyncAt: latest(local.lastPriceSyncAt, remote.lastPriceSyncAt)

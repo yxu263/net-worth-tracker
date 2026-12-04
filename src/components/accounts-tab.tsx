@@ -24,7 +24,7 @@ export function sortAccounts(list: Account[], sort: AccountSort, holdings: Holdi
     return sort === "balance-asc" ? diff : -diff;
   });
 }
-export function Accounts({ data, assets, open, remove, focus, focusedId, catchUp, confirm }: { data: TrackerData; assets: number; open: (kind: "account" | "liability" | "holding", item?: Account | Liability) => void; remove: (kind: "accounts" | "liabilities", id: string) => void; focus: (item: Account | Liability) => void; focusedId: string | null; catchUp: (liability: Liability, balance: number) => void; confirm: (kind: "accounts" | "liabilities", id: string) => void }) {
+export function Accounts({ data, assets, open, remove, focus, focusedId, catchUp, confirm, move }: { data: TrackerData; assets: number; open: (kind: "account" | "liability" | "holding", item?: Account | Liability) => void; remove: (kind: "accounts" | "liabilities", id: string) => void; focus: (item: Account | Liability) => void; focusedId: string | null; catchUp: (liability: Liability, balance: number) => void; confirm: (kind: "accounts" | "liabilities", id: string) => void; move: () => void }) {
   const [sort, setSort] = useState<AccountSort>("balance-desc");
   /** Newest date a balance is known true: the stamped edit date, else its latest imported snapshot. */
   const liabilityDates = useMemo(() => {
@@ -52,7 +52,7 @@ export function Accounts({ data, assets, open, remove, focus, focusedId, catchUp
     {staleNames.length > 0 && <p className="rounded-lg bg-[#fdf6e7] p-3 text-sm text-[#8a6417]">{staleNames.length === 1 ? "1 balance hasn't" : `${staleNames.length} balances haven't`} been updated in a while: {staleNames.join(", ")}.</p>}
     <div className="grid items-start gap-5 lg:grid-cols-2">
       <ListCard title="Accounts" icon={<Landmark size={18} />} add={() => open("account")}>
-        <div className="mb-1 flex flex-wrap items-center justify-end gap-2">{sortControl}</div>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">{data.accounts.length > 1 ? <button onClick={move} title="Move money between accounts or pay down a debt without it counting as a gain or loss" className="rounded-lg border border-[#dfe5e9] px-2 py-1 text-xs font-medium text-[#3f4a56] hover:bg-[#f7f8fa]">Move funds</button> : <span />}{sortControl}</div>
         <div className="divide-y divide-[#eef1f4]">{others.length ? others.map(accountRow) : <p className="py-4 text-sm text-[#718096]">No accounts yet.</p>}</div>
       </ListCard>
       <div className="space-y-5">
