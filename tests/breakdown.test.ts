@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { changeBreakdown } from "@/lib/change-breakdown";
+import { changeBreakdown, MAX_NAMED } from "@/lib/change-breakdown";
 import { buildNetWorthSeries, sliceSeries } from "@/lib/history";
 import type { TrackerData } from "@/lib/types";
 
 const data = (extra: Partial<TrackerData> = {}): TrackerData => ({
   accounts: [
     { id: "chk", name: "Checking", institution: "", type: "cash", balance: 0, color: "" },
-    { id: "ira", name: "IRA", institution: "", type: "retirement", balance: 0, color: "", monthlyContribution: 500 },
+    { id: "ira", name: "IRA", institution: "", type: "retirement", balance: 0, color: "" },
     { id: "new", name: "New", institution: "", type: "savings", balance: 0, color: "" }
   ],
   liabilities: [{ id: "car", name: "Car", institution: "", balance: 0, rate: 5 }],
@@ -22,27 +22,30 @@ const data = (extra: Partial<TrackerData> = {}): TrackerData => ({
   ],
   ...extra
 });
-const line = (result: ReturnType<typeof changeBreakdown>, key: string) => result?.lines.find(item => item.key === key)?.value;
+const sum = (result: NonNullable<ReturnType<typeof changeBreakdown>>) => result.lines.reduce((total, item) => total + item.value, 0);
 
 describe("net worth change breakdown", () => {
-  it("splits the change by source and sums to the total", () => {
+  it("lists each account by size of change and sums to the total", () => {
     const result = changeBreakdown(data(), "ytd")!;
     expect(result.start).toBe("2026-01-01");
-    expect(line(result, "debt")).toBe(2_000);
-    expect(line(result, "cash")).toBe(500);
-    expect(line(result, "added")).toBe(2_000);
-    const deposits = line(result, "deposits")!;
-    expect(deposits).toBeCloseTo(500 * 6, -2);
-    expect(line(result, "market")).toBeCloseTo(3_000 - deposits, 6);
-    expect(result.total).toBeCloseTo(2_000 + 500 + 2_000 + 3_000, 6);
+    expect(result.lines.map(line => [line.label, line.value])).toEqual([["IRA", 3_000], ["Car", 2_000], ["New", 2_000], ["Checking", 500]]);
+    expect(result.lines.find(line => line.label === "Car")?.note).toBe("debt paid down");
+    expect(result.lines.find(line => line.label === "New")?.note).toBe("newly tracked");
+    expect(sum(result)).toBeCloseTo(result.total, 6);
   });
 
-  it("reports investments as one line when no contributions are set", () => {
-    const plain = data();
-    plain.accounts[1].monthlyContribution = 0;
-    const result = changeBreakdown(plain, "ytd")!;
-    expect(line(result, "investments")).toBe(3_000);
-    expect(line(result, "deposits")).toBeUndefined();
+  it("ranks large losses by size and groups small movers into others", () => {
+    const accounts = Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, institution: "", type: "cash" as const, balance: 0, color: "" }));
+    const moves = [-9_000, 8_000, 5_000, 4_000, 3_000, 2_000, 150, -100, 50];
+    const accountSnapshots = moves.flatMap((move, i) => [{ accountId: `a${i}`, date: "2026-01-01", balance: 10_000 }, { accountId: `a${i}`, date: "2026-02-01", balance: 10_000 + move }]);
+    const result = changeBreakdown({ accounts, liabilities: [], holdings: [], snapshots: [], accountSnapshots }, "all")!;
+    expect(result.lines[0]).toMatchObject({ label: "A0", value: -9_000 });
+    expect(result.lines).toHaveLength(MAX_NAMED + 1);
+    const others = result.lines.at(-1)!;
+    expect(others.label).toBe("4 other accounts");
+    expect(others.value).toBe(2_100);
+    expect(others.note).toBe("+$2,200 up, \u2212$100 down");
+    expect(sum(result)).toBeCloseTo(result.total, 6);
   });
 
   it("matches the chart series in today's dollars and with saved totals", () => {
@@ -54,7 +57,7 @@ describe("net worth change breakdown", () => {
       const result = changeBreakdown(sample, range, convert)!;
       expect(result.start).toBe(points[0].date);
       expect(result.total).toBeCloseTo(convert(points.at(-1)!.value, points.at(-1)!.date) - convert(points[0].value, points[0].date), 6);
-      expect(result.lines.reduce((sum, item) => sum + item.value, 0)).toBeCloseTo(result.total, 6);
+      expect(sum(result)).toBeCloseTo(result.total, 6);
     }
   });
 
