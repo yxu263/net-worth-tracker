@@ -1,4 +1,5 @@
-import { selfCompounding, type Account, type Holding, type Liability } from "./types";
+import { selfCompounding, type Account, type AssetClass, type Holding, type Liability } from "./types";
+import { inferredAccountClass } from "./allocation";
 import { parseIso } from "./date";
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
@@ -30,12 +31,12 @@ export function contributionSplit(account: Account, linked: Holding[], values: n
   return { cash: 0, holdings: values.map(value => Math.max(0, value) / total) };
 }
 
-/**
- * Account value at each year 0..years (or each month 0..years*12 when `monthly`), stepped
- * monthly so contributions compound realistically rather than as one lump at year end.
- */
-export function projectAccountSeries(account: Account, holdings: Holding[], years: number, monthly = false): number[] {
-  const months = Math.max(0, Math.round(years * 12));
+/** One growing pot inside an account: its cash, or one linked holding. `share` is its part of each deposit. */
+export type Bucket = { value: number; monthlyRate: number; share: number; assetClass?: AssetClass };
+export type AccountModel = { account: Account; buckets: Bucket[]; contributionAt: (month: number) => number };
+
+/** The pots an account grows in and its deposit schedule, shared by the forecast and the range simulation. */
+export function accountModel(account: Account, holdings: Holding[]): AccountModel {
   const base = acceptsContributions(account) ? Math.max(0, num(account.monthlyContribution)) : 0;
   const growth = account.contributionGrowth ? num(account.contributionGrowthRate) : 0;
   // Deposits can stop early, e.g. at retirement; 0 or unset means they run the whole horizon.
@@ -43,35 +44,45 @@ export function projectAccountSeries(account: Account, holdings: Holding[], year
   // Contributions step up on each anniversary when inflation growth is enabled.
   const contributionAt = (month: number) => month >= fundedMonths ? 0 : base * Math.pow(1 + growth / 100, Math.floor(month / 12));
 
-  const linked = holdings.filter(holding => holding.accountId === account.id);
-
   // Imported totals that were never composed are a single lump; they still accept contributions.
-  if (!account.cashConfigured) {
-    let value = num(account.balance);
-    const rate = monthlyRate(num(account.expectedAnnualReturn));
-    const series = [value];
-    for (let month = 0; month < months; month += 1) {
-      value = value * (1 + rate) + contributionAt(month);
-      if (monthly || (month + 1) % 12 === 0) series.push(value);
-    }
-    return series;
-  }
+  if (!account.cashConfigured) return { account, contributionAt, buckets: [{ value: num(account.balance), monthlyRate: monthlyRate(num(account.expectedAnnualReturn)), share: 1, assetClass: account.assetClass ?? inferredAccountClass(account, 0) }] };
 
-  let cash = num(account.balance);
-  const cashRate = selfCompounding.has(account.type) ? monthlyRate(num(account.expectedAnnualReturn)) : 0;
+  const linked = holdings.filter(holding => holding.accountId === account.id);
   const values = linked.map(holding => num(holding.quantity) * num(holding.price));
-  const rates = linked.map(holding => monthlyRate(num(holding.expectedAnnualReturn)));
   const split = contributionSplit(account, linked, values);
-  const sum = () => cash + values.reduce((total, value) => total + value, 0);
+  const cashRate = selfCompounding.has(account.type) ? monthlyRate(num(account.expectedAnnualReturn)) : 0;
+  return {
+    account, contributionAt,
+    buckets: [
+      { value: num(account.balance), monthlyRate: cashRate, share: split.cash, assetClass: account.assetClass ?? inferredAccountClass(account, linked.length) },
+      ...linked.map((holding, index) => ({ value: values[index], monthlyRate: monthlyRate(num(holding.expectedAnnualReturn)), share: split.holdings[index], assetClass: holding.assetClass }))
+    ]
+  };
+}
 
+/**
+ * Steps a model month by month, adding each deposit at month end. `factor` gives a bucket's
+ * growth multiplier for one month; by default its expected rate, the range simulation draws it.
+ */
+export function stepAccount(model: AccountModel, years: number, monthly = false, factor = (bucket: Bucket, _index: number, _month: number) => 1 + bucket.monthlyRate): number[] {
+  const months = Math.max(0, Math.round(years * 12));
+  const values = model.buckets.map(bucket => bucket.value);
+  const sum = () => values.reduce((total, value) => total + value, 0);
   const series = [sum()];
   for (let month = 0; month < months; month += 1) {
-    const contribution = contributionAt(month);
-    cash = cash * (1 + cashRate) + contribution * split.cash;
-    for (let index = 0; index < values.length; index += 1) values[index] = values[index] * (1 + rates[index]) + contribution * split.holdings[index];
+    const contribution = model.contributionAt(month);
+    for (let index = 0; index < values.length; index += 1) values[index] = values[index] * factor(model.buckets[index], index, month) + contribution * model.buckets[index].share;
     if (monthly || (month + 1) % 12 === 0) series.push(sum());
   }
   return series;
+}
+
+/**
+ * Account value at each year 0..years (or each month 0..years*12 when `monthly`), stepped
+ * monthly so contributions compound realistically rather than as one lump at year end.
+ */
+export function projectAccountSeries(account: Account, holdings: Holding[], years: number, monthly = false): number[] {
+  return stepAccount(accountModel(account, holdings), years, monthly);
 }
 
 export type Amortization = {

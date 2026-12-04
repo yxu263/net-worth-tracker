@@ -180,6 +180,10 @@ Accounts and holdings have editable expected annual returns (default `0%` for ol
 
 Balances are stepped **month by month** rather than year by year, so contributions compound realistically.
 
+### Likely range
+
+Markets don't follow the average path, so the Forecast also runs **500 simulated markets** (`src/lib/monte-carlo.ts`). Each month every holding or account moves randomly around its own expected return, with the swing typical of its asset class — US stocks ~16% a year, international ~17%, real estate ~10%, bonds ~6%, cash none, unclassified ~15% — and stock classes tend to move together. Deposits follow the same schedule as the plain forecast; debts stay on their fixed amortization. The header and a table row show the **likely range** at the horizon (where 8 in 10 runs ended, the 10th–90th percentile), and a whisker on each year's bar shows the same range for assets; untick **Range** to hide the whiskers. The simulation is seeded, so the same data always gives the same range, and it respects the selected accounts and **Today's dollars**. Accounts with a 0% return and no volatility (cash) add no spread.
+
 ### Monthly contributions
 
 Every account except **property** has a *Monthly contribution* block in its edit dialog:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amortize, expectedBalance, payoffMonths } from "@/lib/forecast";
+import { amortize, expectedBalance, payoffMonths, projectAccountSeries } from "@/lib/forecast";
 import { accountTotal, unrealized } from "@/lib/values";
 import type { Account, Holding, Liability } from "@/lib/types";
 
@@ -30,6 +30,36 @@ describe("debt payoff", () => {
   it("projects a stale balance forward by whole months only", () => {
     expect(expectedBalance(loan(), "2026-01-15", "2026-02-14")).toBeNull();
     expect(expectedBalance(loan(), "2026-01-15", "2026-03-15")?.months).toBe(2);
+  });
+});
+
+describe("account projection", () => {
+  const base: Account = { id: "a", name: "A", institution: "", type: "investment", balance: 1_000, color: "" };
+  it("compounds an imported total at its annual rate", () => {
+    expect(projectAccountSeries({ ...base, expectedAnnualReturn: 12 }, [], 2)[1]).toBeCloseTo(1_120, 6);
+  });
+  it("adds monthly contributions and stops them after the set years", () => {
+    const series = projectAccountSeries({ ...base, monthlyContribution: 100, contributionYears: 1 }, [], 3);
+    expect(series).toEqual([1_000, 2_200, 2_200, 2_200]);
+  });
+  it("steps contributions up on each anniversary", () => {
+    expect(projectAccountSeries({ ...base, balance: 0, monthlyContribution: 100, contributionGrowth: true, contributionGrowthRate: 10 }, [], 2)[2]).toBeCloseTo(1_200 + 1_320, 6);
+  });
+  it("grows a composed account from each holding's own return and splits deposits by weight", () => {
+    const linked = [holding({ id: "x", quantity: 10, price: 100, expectedAnnualReturn: 10 }), holding({ id: "y", quantity: 10, price: 300, expectedAnnualReturn: 0 })];
+    const composed = { ...base, balance: 50, cashConfigured: true };
+    expect(projectAccountSeries(composed, linked, 1)[1]).toBeCloseTo(50 + 1_100 + 3_000, 6);
+    const funded = projectAccountSeries({ ...composed, monthlyContribution: 100 }, linked, 1)[1];
+    expect(funded).toBeGreaterThan(50 + 1_100 + 3_000 + 1_200);
+    expect(funded).toBeLessThan(50 + 1_100 + 3_000 + 1_200 + 300 * 0.1);
+  });
+  it("keeps deposits as cash when targeted there", () => {
+    const linked = [holding({ quantity: 10, price: 100, expectedAnnualReturn: 0 })];
+    expect(projectAccountSeries({ ...base, balance: 0, cashConfigured: true, monthlyContribution: 100, contributionTarget: "cash" }, linked, 1)[1]).toBeCloseTo(2_200, 6);
+  });
+  it("lets property depreciate but never below zero", () => {
+    const home: Account = { ...base, type: "property", balance: 100_000, cashConfigured: true, expectedAnnualReturn: -150, monthlyContribution: 500 };
+    expect(projectAccountSeries(home, [], 1)).toEqual([100_000, 0]);
   });
 });
 
