@@ -34,7 +34,10 @@ Double-click **`Start Net Worth Tracker.cmd`**. It serves the already-built app 
 npm install
 npm run dev      # http://localhost:3000
 npm run build    # static site in out/
+npm test         # unit tests (tests/), also run before every deploy
 ```
+
+Code layout: `src/app/page.tsx` holds app state, sync and import; tabs and dialogs live in `src/components/`; calculations with no UI (forecast, holdings, snapshots, import parsing, staleness, merge) live in `src/lib/` and are covered by the tests.
 
 Prices are fetched in the browser (`src/lib/pricing.ts`) through the Worker from Yahoo Finance's chart endpoint; only ticker symbols are sent. The app records the **latest trade price**, and labels which one it got: the live (exchange-delayed) quote while the US regular session is open, that day's official close once the bell rings, and the previous session's close before the open or on weekends and holidays.
 

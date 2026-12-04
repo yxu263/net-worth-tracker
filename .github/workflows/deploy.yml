@@ -24,6 +24,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm test
       # Project pages live under /<repo-name>; a <user>.github.io repo is served from the root.
       - run: npm run build
         env:
