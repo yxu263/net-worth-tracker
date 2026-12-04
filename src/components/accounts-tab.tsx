@@ -52,7 +52,7 @@ export function Accounts({ data, assets, open, remove, focus, focusedId, catchUp
     {staleNames.length > 0 && <p className="rounded-lg bg-[#fdf6e7] p-3 text-sm text-[#8a6417]">{staleNames.length === 1 ? "1 balance hasn't" : `${staleNames.length} balances haven't`} been updated in a while: {staleNames.join(", ")}.</p>}
     <div className="grid items-start gap-5 lg:grid-cols-2">
       <ListCard title="Accounts" icon={<Landmark size={18} />} add={() => open("account")}>
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-[#718096]">Cash plus linked holdings at current prices. Select an account to chart its history above.</p>{sortControl}</div>
+        <div className="mb-1 flex flex-wrap items-center justify-end gap-2">{sortControl}</div>
         <div className="divide-y divide-[#eef1f4]">{others.length ? others.map(accountRow) : <p className="py-4 text-sm text-[#718096]">No accounts yet.</p>}</div>
       </ListCard>
       <div className="space-y-5">
