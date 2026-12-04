@@ -14,7 +14,7 @@ import { defaultSettings, loadSettings, loadSyncState, saveSettings, saveSyncSta
 import { downloadFile } from "@/lib/export";
 import { cpiLastMonth, deflate, inTodaysDollars } from "@/lib/inflation";
 import type { AllocationItem } from "@/lib/allocation";
-import { accountTotal, holdingValue, money, safeNumber } from "@/lib/values";
+import { accountTotal, holdingValue, money, safeNumber, unrealized } from "@/lib/values";
 import NetWorthChart from "@/components/net-worth-chart";
 import SettingsForm from "@/components/settings-form";
 import ExportPanel from "@/components/export-panel";
@@ -768,7 +768,7 @@ function Accounts({ data, assets, open, remove, focus, focusedId, catchUp }: { d
   const property = sortAccounts(data.accounts.filter(account => account.type === "property"), sort, data.holdings);
   const others = sortAccounts(data.accounts.filter(account => account.type !== "property"), sort, data.holdings);
   const propertyTotal = property.reduce((sum, account) => sum + accountTotal(account, data.holdings), 0);
-  const accountRow = (a: Account) => { const linked = data.holdings.filter(holding => holding.accountId === a.id); return <Row key={a.id} title={a.name} subtitle={`${a.institution} · ${money(safeNumber(a.balance))} ${a.type === "property" ? "value" : "cash"}${linked.length ? ` + ${linked.length} holding${linked.length === 1 ? "" : "s"}` : ""}`} value={money(accountTotal(a, data.holdings))} edit={() => open("account", a)} trash={() => remove("accounts", a.id)} select={() => focus(a)} selected={focusedId === a.id} />; };
+  const accountRow = (a: Account) => { const linked = data.holdings.filter(holding => holding.accountId === a.id); const gain = unrealized(linked); return <Row note={a.cashConfigured && gain.counted > 0 ? <><GainText gain={gain.gain} percent={gain.percent} /> <span className="text-[#718096]">unrealized</span></> : undefined} key={a.id} title={a.name} subtitle={`${a.institution} · ${money(safeNumber(a.balance))} ${a.type === "property" ? "value" : "cash"}${linked.length ? ` + ${linked.length} holding${linked.length === 1 ? "" : "s"}` : ""}`} value={money(accountTotal(a, data.holdings))} edit={() => open("account", a)} trash={() => remove("accounts", a.id)} select={() => focus(a)} selected={focusedId === a.id} />; };
   const sortControl = <label className="flex items-center gap-2 text-xs text-[#718096]"><span>Sort</span><select aria-label="Sort accounts" value={sort} onChange={event => setSort(event.target.value as AccountSort)} className="rounded-lg border border-[#dfe5e9] px-2 py-1 text-xs">{accountSortOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>;
   return <div className="space-y-5">
     <div className="grid items-start gap-5 lg:grid-cols-2">
@@ -795,6 +795,14 @@ function Accounts({ data, assets, open, remove, focus, focusedId, catchUp }: { d
       </div>
     </div>
   </div>;
+}
+/** Unrealized gain as "+$1,234 (+5.2%)", green for a gain and red for a loss; a dash when there is no cost to compare. */
+function GainText({ gain, percent, className = "" }: { gain: number; percent: number | null; className?: string }) {
+  if (percent === null) return <span className={`text-[#a0aab5] ${className}`} title="No cost basis entered">&mdash;</span>;
+  const flat = Math.abs(gain) < 0.5;
+  const color = flat ? "#718096" : gain > 0 ? "#2f8d68" : "#b95d57";
+  const sign = flat ? "" : gain > 0 ? "+" : "\u2212";
+  return <span className={className} style={{ color }}>{sign}{money(Math.abs(gain))} <span className="text-xs">({sign}{Math.abs(percent).toFixed(1)}%)</span></span>;
 }
 /** Renders a holding's one-day move; stays blank until a real quote with a prior close arrives. */
 function ChangeBadge({ percent }: { percent?: number }) {
@@ -971,15 +979,17 @@ function PriceBasisTag({ basis, asOf, asOfTime }: { basis?: Holding["priceBasis"
 }
 function Holdings({ data, refresh, pricing, open, openTicker, remove }: { data: TrackerData; refresh: () => void; pricing: boolean; open: (item?: Holding) => void; openTicker: (ticker: string) => void; remove: (kind: "holdings", id: string) => void }) {
   const groups = useMemo(() => groupHoldings(data.holdings), [data.holdings]);
+  const total = useMemo(() => unrealized(data.holdings), [data.holdings]);
   const [help, setHelp] = useState(false);
   const lastChecked = data.lastPriceSyncAt ? new Date(data.lastPriceSyncAt).toLocaleString() : data.lastPriceSync;
   return <div className="card p-6">
-    <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 font-semibold">Manual holdings<HelpButton open={help} toggle={() => setHelp(value => !value)} topic="Manual holdings" /></h2>{lastChecked && <p className="text-xs text-[#718096]">Prices last checked {lastChecked}</p>}{help && <HelpText>Grouped by ticker, then by account. Select a ticker to set its expected return everywhere it is held. Unit prices come from Yahoo Finance: the live last trade while the US market is open (refreshed hourly), that day&apos;s official close after the bell, and the previous session&apos;s close before the open or on weekends and holidays.</HelpText>}</div><div className="flex gap-2"><button onClick={refresh} disabled={pricing} className="flex items-center gap-2 rounded-lg border border-[#e7ebef] px-3 py-2 text-sm disabled:opacity-50"><RefreshCw size={15} className={pricing ? "animate-spin" : ""} /> {pricing ? "Updating..." : "Update prices"}</button><button onClick={() => open()} className="flex items-center gap-2 rounded-lg bg-[#17212b] px-3 py-2 text-sm text-white"><Plus size={15} /> Add holding</button></div></div>
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 font-semibold">Manual holdings<HelpButton open={help} toggle={() => setHelp(value => !value)} topic="Manual holdings" /></h2>{lastChecked && <p className="text-xs text-[#718096]">Prices last checked {lastChecked}</p>}{help && <HelpText>Grouped by ticker, then by account. Select a ticker to set its expected return everywhere it is held. Gain is current value minus total cost, before tax; holdings with no cost entered show a dash and are left out of every gain total. Unit prices come from Yahoo Finance: the live last trade while the US market is open (refreshed hourly), that day&apos;s official close after the bell, and the previous session&apos;s close before the open or on weekends and holidays.</HelpText>}</div><div className="flex gap-2"><button onClick={refresh} disabled={pricing} className="flex items-center gap-2 rounded-lg border border-[#e7ebef] px-3 py-2 text-sm disabled:opacity-50"><RefreshCw size={15} className={pricing ? "animate-spin" : ""} /> {pricing ? "Updating..." : "Update prices"}</button><button onClick={() => open()} className="flex items-center gap-2 rounded-lg bg-[#17212b] px-3 py-2 text-sm text-white"><Plus size={15} /> Add holding</button></div></div>
+    {total.counted > 0 && <div className="mb-5 rounded-lg bg-[#f7f8fa] px-4 py-3"><p className="text-xs uppercase tracking-wide text-[#718096]">Unrealized gain</p><p className="text-lg font-semibold"><GainText gain={total.gain} percent={total.percent} /></p><p className="text-xs text-[#718096]">{money(total.value)} value on {money(total.cost)} cost{total.missing > 0 ? ` \u00b7 ${total.missing} holding${total.missing === 1 ? "" : "s"} without a cost or price left out` : ""}</p></div>}
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[46rem] text-left text-sm tabular-nums">
-        <thead className="text-xs uppercase text-[#718096]"><tr><th className="pb-3">Ticker / account</th><th className="pb-3 text-right">Return</th><th className="pb-3 text-right">Quantity</th><th className="pb-3 text-right">Price</th><th className="pb-3 text-right">1-day</th><th className="pb-3">Priced</th><th className="pb-3 text-right">Value</th><th /></tr></thead>
+      <table className="w-full min-w-[54rem] text-left text-sm tabular-nums">
+        <thead className="text-xs uppercase text-[#718096]"><tr><th className="pb-3">Ticker / account</th><th className="pb-3 text-right">Return</th><th className="pb-3 text-right">Quantity</th><th className="pb-3 text-right">Price</th><th className="pb-3 text-right">1-day</th><th className="pb-3">Priced</th><th className="pb-3 text-right">Value</th><th className="pb-3 text-right">Gain</th><th /></tr></thead>
         <tbody>
-          {groups.length === 0 && <tr><td colSpan={8} className="py-6 text-center text-sm text-[#718096]">No holdings yet. Add one to track its price automatically.</td></tr>}
+          {groups.length === 0 && <tr><td colSpan={9} className="py-6 text-center text-sm text-[#718096]">No holdings yet. Add one to track its price automatically.</td></tr>}
           {groups.map(group => <Fragment key={group.ticker}>
             <tr className="border-t border-[#dfe5e9] bg-[#f7f8fa]/70">
               <td className="py-3"><button type="button" onClick={() => openTicker(group.ticker)} title={`Set the expected return for ${group.ticker} across all accounts`} className="font-semibold underline decoration-dotted underline-offset-4 hover:text-[#3b7fbd]">{group.ticker}</button><span className="ml-2 text-xs font-normal text-[#718096]">{group.items.length} account{group.items.length === 1 ? "" : "s"}</span></td>
@@ -989,6 +999,7 @@ function Holdings({ data, refresh, pricing, open, openTicker, remove }: { data: 
               <td className="py-3 text-right"><ChangeBadge percent={group.changePercent} /></td>
               <td className="py-3 text-xs text-[#718096]"><PriceBasisTag basis={group.basis} asOf={group.pricedAt} asOfTime={group.pricedAtTime} /></td>
               <td className="py-3 text-right font-semibold">{money(group.value)}</td>
+              <td className="whitespace-nowrap py-3 pl-3 text-right font-semibold">{(() => { const g = unrealized(group.items); return <GainText gain={g.gain} percent={g.percent} />; })()}</td>
               <td />
             </tr>
             {group.items.map(holding => <tr key={holding.id} className="border-t border-[#f2f4f6]">
@@ -998,6 +1009,7 @@ function Holdings({ data, refresh, pricing, open, openTicker, remove }: { data: 
               <td className="py-2 text-right text-[#4a5568]">{group.mixedPrice ? priceText(safeNumber(holding.price)) : ""}</td>
               <td /><td />
               <td className="py-2 text-right text-[#4a5568]">{money(safeNumber(holding.quantity) * safeNumber(holding.price))}</td>
+              <td className="whitespace-nowrap py-2 pl-3 text-right">{(() => { const g = unrealized([holding]); return <GainText gain={g.gain} percent={g.percent} />; })()}</td>
               <td className="py-2 text-right whitespace-nowrap"><button onClick={() => open(holding)} className="mr-3 text-[#3b7fbd]">Edit</button><button onClick={() => remove("holdings", holding.id)} aria-label={`Delete ${group.ticker} in this account`} className="text-[#b95d57]"><Trash2 size={15} /></button></td>
             </tr>)}
           </Fragment>)}
@@ -1006,7 +1018,7 @@ function Holdings({ data, refresh, pricing, open, openTicker, remove }: { data: 
     </div>
   </div>;
 }
-function Row({ title, subtitle, value, edit, trash, select, selected }: { title: string; subtitle: string; value: string; edit: () => void; trash: () => void; select?: () => void; selected?: boolean }) { const heading = <div className="text-left"><p className={`font-medium ${selected ? "text-[#1d9bc4]" : ""}`}>{title}</p><p className="text-xs text-[#718096]">{subtitle}</p></div>; return <div className="flex items-center justify-between py-4">{select ? <button onClick={select} aria-pressed={selected} title={`Show ${title} history`} className="-mx-2 rounded-lg px-2 py-1 hover:bg-[#f2f7fa]">{heading}</button> : heading}<div className="flex items-center gap-4"><strong>{value}</strong><button onClick={edit} className="text-xs text-[#3b7fbd]">Edit</button><button onClick={trash} className="text-[#b95d57]"><Trash2 size={15} /></button></div></div>; }
+function Row({ title, subtitle, value, edit, trash, select, selected, note }: { title: string; subtitle: string; value: string; edit: () => void; trash: () => void; select?: () => void; selected?: boolean; note?: React.ReactNode }) { const heading = <div className="text-left"><p className={`font-medium ${selected ? "text-[#1d9bc4]" : ""}`}>{title}</p><p className="text-xs text-[#718096]">{subtitle}</p>{note && <p className="text-xs">{note}</p>}</div>; return <div className="flex items-center justify-between py-4">{select ? <button onClick={select} aria-pressed={selected} title={`Show ${title} history`} className="-mx-2 rounded-lg px-2 py-1 hover:bg-[#f2f7fa]">{heading}</button> : heading}<div className="flex items-center gap-4"><strong>{value}</strong><button onClick={edit} className="text-xs text-[#3b7fbd]">Edit</button><button onClick={trash} className="text-[#b95d57]"><Trash2 size={15} /></button></div></div>; }
 function ListCard({ title, icon, add, children }: { title: string; icon: React.ReactNode; add: () => void; children: React.ReactNode }) { return <section className="card p-6"><div className="mb-2 flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold">{icon}{title}</h2><button onClick={add} className="rounded-lg bg-[#17212b] p-2 text-white"><Plus size={16} /></button></div>{children}</section>; }
 function Modal({ title, close, children, wide = false }: { title: string; close: () => void; children: React.ReactNode; wide?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
