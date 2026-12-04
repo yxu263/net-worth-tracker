@@ -9,8 +9,8 @@ export function ChangeBreakdownCard({ breakdown, real, decide }: { breakdown: Ch
   const ask = breakdown.pending[0];
   const largest = Math.max(...breakdown.lines.map(line => Math.abs(line.value)), 1);
   const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${money(Math.abs(value))}`;
-  const [open, setOpen] = useState(true);
-  useEffect(() => { setOpen(window.localStorage.getItem("nwt-show-changes") !== "0"); }, []);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(window.localStorage.getItem("nwt-show-changes") === "1"); }, []);
   const toggle = () => setOpen(value => { window.localStorage.setItem("nwt-show-changes", value ? "0" : "1"); return !value; });
   return <section className="card mb-7 p-6">
     <div className={`${open ? "mb-4 " : ""}flex flex-wrap items-baseline justify-between gap-2`}>
