@@ -36,6 +36,17 @@ async function ghError(response: Response) {
 
 export type RemoteFile = { exists: false } | { exists: true; data: DataEnvelope["data"]; updatedAt: string | null; sha: string };
 
+/** Decodes a contents API payload, falling back to the blobs API for files over 1 MB. */
+async function readContents(gh: GitHubSettings, payload: { content?: string; sha: string }) {
+  let text = payload.content ? decodeB64(payload.content) : "";
+  if (!text) {
+    const blob = await ghFetch(gh, "GET", `${repoUrl(gh)}/git/blobs/${payload.sha}`);
+    if (!blob.ok) throw await ghError(blob);
+    text = decodeB64(((await blob.json()) as { content?: string }).content ?? "");
+  }
+  return parseEnvelope(text);
+}
+
 export async function fetchRemote(gh: GitHubSettings): Promise<RemoteFile> {
   const url = `${contentsUrl(gh)}?ref=${encodeURIComponent(gh.branch || "main")}&t=${Date.now()}`;
   const response = await ghFetch(gh, "GET", url);
@@ -47,15 +58,29 @@ export async function fetchRemote(gh: GitHubSettings): Promise<RemoteFile> {
   }
   if (!response.ok) throw await ghError(response);
   const payload = await response.json() as { content?: string; sha: string };
-  let text = payload.content ? decodeB64(payload.content) : "";
-  // The contents API omits inline content for files over 1 MB; the blobs API serves up to 100 MB.
-  if (!text) {
-    const blob = await ghFetch(gh, "GET", `${repoUrl(gh)}/git/blobs/${payload.sha}`);
-    if (!blob.ok) throw await ghError(blob);
-    text = decodeB64(((await blob.json()) as { content?: string }).content ?? "");
-  }
-  const parsed = parseEnvelope(text);
+  const parsed = await readContents(gh, payload);
   return { exists: true, data: parsed.data, updatedAt: parsed.updatedAt, sha: payload.sha };
+}
+
+/** One saved version of the data file: every sync upload is a commit in the data repository. */
+export type RemoteVersion = { commit: string; date: string };
+export const VERSIONS_PER_PAGE = 100;
+
+/** Commits that touched the data file, newest first. */
+export async function listVersions(gh: GitHubSettings, page = 1): Promise<RemoteVersion[]> {
+  const path = gh.path.split("/").filter(Boolean).join("/");
+  const url = `${repoUrl(gh)}/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(gh.branch || "main")}&per_page=${VERSIONS_PER_PAGE}&page=${page}`;
+  const response = await ghFetch(gh, "GET", url);
+  if (!response.ok) throw await ghError(response);
+  const commits = await response.json() as { sha: string; commit: { committer?: { date?: string }; author?: { date?: string } } }[];
+  return commits.map(item => ({ commit: item.sha, date: item.commit.committer?.date ?? item.commit.author?.date ?? "" }));
+}
+
+/** The data file as it was at one commit. */
+export async function fetchVersion(gh: GitHubSettings, commit: string) {
+  const response = await ghFetch(gh, "GET", `${contentsUrl(gh)}?ref=${encodeURIComponent(commit)}`);
+  if (!response.ok) throw await ghError(response);
+  return readContents(gh, await response.json() as { content?: string; sha: string });
 }
 
 /** Returns the new sha, or null when the remote changed underneath us (stale sha). */

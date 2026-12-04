@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, FileDown, FolderOpen, Menu, Settings2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, FileDown, FolderOpen, History, Menu, Settings2 } from "lucide-react";
 
 type Change = (event: React.ChangeEvent<HTMLInputElement>) => void;
 
@@ -9,9 +9,9 @@ type Change = (event: React.ChangeEvent<HTMLInputElement>) => void;
  * The app menu: import, export and settings behind one header button. The file inputs stay
  * mounted outside the dropdown so a picker can still deliver its files after the menu closes.
  */
-export default function DataMenu({ importFolder, importHistoryFiles, importPositions, importBackup, openExport, downloadTemplate, openSettings }: {
+export default function DataMenu({ importFolder, importHistoryFiles, importPositions, importBackup, openExport, openRestore, downloadTemplate, openSettings }: {
   importFolder: Change; importHistoryFiles: Change; importPositions: Change; importBackup: Change;
-  openExport: () => void; downloadTemplate: () => void; openSettings: () => void;
+  openExport: () => void; openRestore: () => void; downloadTemplate: () => void; openSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -43,6 +43,7 @@ export default function DataMenu({ importFolder, importHistoryFiles, importPosit
       <Item icon={<ArrowUpFromLine size={16} />} label="Import balance history CSVs" hint="Pick one or more files" onClick={() => history.current?.click()} />
       <Item icon={<ArrowUpFromLine size={16} />} label="Import positions CSV" hint="Accounts, debts and holdings from Export" onClick={() => positions.current?.click()} />
       <Item icon={<ArrowUpFromLine size={16} />} label="Import backup (JSON)" hint="Replaces this device's data" onClick={() => backup.current?.click()} />
+      <Item icon={<History size={16} />} label="Restore earlier version" hint="From GitHub sync history" onClick={openRestore} />
       <div className="my-1.5 border-t border-[#eef1f4]" />
       <p className="px-3 pb-1 pt-1 text-[10px] uppercase tracking-wide text-[#a0aab5]">Export</p>
       <Item icon={<ArrowDownToLine size={16} />} label="Export…" hint="History CSV, positions CSV or full backup" onClick={openExport} />
