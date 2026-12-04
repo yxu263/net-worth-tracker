@@ -19,8 +19,8 @@ export type AccountSnapshot = { accountId: string; date: string; balance: number
 export type Goal = { id: string; name: string; kind: "netWorth" | "account" | "debtFree"; target: number; accountId?: string; targetDate?: string; startValue?: number };
 /** Per-id deletion marker so a delete on one device is not undone by merging with another. The newest marker wins; `gone: false` records a later re-creation. */
 export type DeletionMarker = { at: string; gone: boolean };
-/** `inflationRate` is the assumed annual inflation (%) used beyond published CPI data and in Forecast. `taxRates` (%) feed the tax-if-cashed-out estimate. */
-export type TrackerData = { accounts: Account[]; liabilities: Liability[]; holdings: Holding[]; snapshots: Snapshot[]; accountSnapshots: AccountSnapshot[]; goals?: Goal[]; deleted?: Record<string, DeletionMarker>; inflationRate?: number; taxRates?: { income: number; capitalGains: number }; lastPriceSync?: string; lastPriceSyncAt?: string };
+/** `inflationRate` is the assumed annual inflation (%) used beyond published CPI data and in Forecast. */
+export type TrackerData = { accounts: Account[]; liabilities: Liability[]; holdings: Holding[]; snapshots: Snapshot[]; accountSnapshots: AccountSnapshot[]; goals?: Goal[]; deleted?: Record<string, DeletionMarker>; inflationRate?: number; lastPriceSync?: string; lastPriceSyncAt?: string };
 
 export const DEFAULT_INFLATION = 2.5;
 /** Capital gains apply only outside retirement accounts; pre-tax withdrawals are taxed as income and qualified Roth withdrawals are tax-free. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cashOutTax } from "@/lib/tax";
+import { taxableIfCashedOut } from "@/lib/tax";
 import type { TrackerData } from "@/lib/types";
 
 const data: TrackerData = {
@@ -19,19 +19,17 @@ const data: TrackerData = {
   liabilities: [], snapshots: [], accountSnapshots: []
 } as TrackerData;
 
-describe("tax if cashed out", () => {
-  it("taxes pre-tax balances as income and only net taxable gains", () => {
-    const tax = cashOutTax(data, { income: 22, capitalGains: 15 });
-    expect(tax.pretaxBalance).toBe(100_000);
-    expect(tax.pretaxTax).toBeCloseTo(22_000, 6);
-    expect(tax.gain).toBe(1_000 - 200);
-    expect(tax.gainTax).toBeCloseTo(120, 6);
-    expect(tax.total).toBeCloseTo(22_120, 6);
-    expect(tax.unknown).toBe(2);
+describe("taxable if cashed out", () => {
+  it("counts pre-tax balances in full and only net taxable gains", () => {
+    const result = taxableIfCashedOut(data);
+    expect(result.pretaxBalance).toBe(100_000);
+    expect(result.gain).toBe(1_000 - 200);
+    expect(result.total).toBe(100_800);
+    expect(result.unknown).toBe(2);
   });
 
-  it("owes nothing on a net loss", () => {
-    const loss = { ...data, holdings: [{ id: "a", accountId: "brk", ticker: "VTI", quantity: 1, price: 50, costBasis: 100 }] } as TrackerData;
-    expect(cashOutTax(loss, { income: 0, capitalGains: 15 }).total).toBe(0);
+  it("counts a net loss as zero", () => {
+    const loss = { ...data, accounts: data.accounts.slice(2), holdings: [{ id: "a", accountId: "brk", ticker: "VTI", quantity: 1, price: 50, costBasis: 100 }] } as TrackerData;
+    expect(taxableIfCashedOut(loss).total).toBe(0);
   });
 });
