@@ -55,6 +55,10 @@ After the first visit the app works without a connection: a service worker (`pub
 
 The **Allocation** tab shows assets by class: US stocks, international stocks, bonds, cash, real estate, other. Classify each ticker once (it applies in every account holding it) and each account's own balance: the cash in a brokerage account, or the whole value of an imported total such as a 401(k). Cash and savings accounts default to Cash and property to Real estate; anything else stays *Unassigned* until chosen. Holdings linked to an imported total are not counted again, matching the account total. Untick **Include property** for an investable-assets view. Debts are not subtracted.
 
+## What changed
+
+Below the net worth chart, **What changed** splits the change over the chart's range (This month, 30 days, … All time) into where it came from: **Debt paid down**, **Cash & savings**, **Property value**, **Other**, and investments. Deposits aren't recorded, so for investment and retirement accounts with a *monthly contribution* set, **Investment deposits** are estimated as that amount × the months in the range and the rest of their change shows as **Market gains**; without a contribution setting the whole change shows as **Investments**. Accounts and debts first recorded inside the range are listed as **Newly tracked**, since adding an account isn't growth. The lines normally add up to the chart's change (`src/lib/change-breakdown.ts`). Amounts are nominal even with Today's dollars on. It is hidden while the chart is focused on one account.
+
 ## Today's dollars (inflation)
 
 The **Today's dollars** toggle above the history chart restates past balances in today's purchasing power using the official US CPI-U (BLS series CUUR0000SA0, monthly, built into `src/lib/cpi-data.ts`; months after the table ends use the assumed rate). The same toggle in **Forecast** discounts every projected figure by the assumed annual inflation set there (default 2.5%, synced with your data). The toggle itself is remembered per device.
