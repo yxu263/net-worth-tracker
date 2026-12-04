@@ -4,8 +4,9 @@ export type AccountType = "cash" | "savings" | "investment" | "retirement" | "pr
 export type AssetClass = "usStocks" | "intlStocks" | "bonds" | "cash" | "realEstate" | "other";
 /** `contributionTarget` is a holding id, "cash", or "pro-rata" (default: split by current holding weights).
  * `contributionYears` stops deposits after N years (undefined or 0 means they run for the whole horizon).
- * `assetClass` classifies the account's own balance (its cash, or the whole value of an imported total). */
-export type Account = { id: string; name: string; institution: string; type: AccountType; balance: number; color: string; cashConfigured?: boolean; expectedAnnualReturn?: number; monthlyContribution?: number; contributionGrowth?: boolean; contributionGrowthRate?: number; contributionTarget?: string; contributionYears?: number; assetClass?: AssetClass };
+ * `assetClass` classifies the account's own balance (its cash, or the whole value of an imported total).
+ * `balanceAsOf` is the date the cash or total was last entered or confirmed, used for out-of-date reminders. */
+export type Account = { id: string; name: string; institution: string; type: AccountType; balance: number; color: string; cashConfigured?: boolean; expectedAnnualReturn?: number; monthlyContribution?: number; contributionGrowth?: boolean; contributionGrowthRate?: number; contributionTarget?: string; contributionYears?: number; assetClass?: AssetClass; balanceAsOf?: string };
 /** `monthlyPayment` is principal and interest only — escrowed tax and insurance never reduce the balance.
  * `balanceAsOf` is the date the balance was last stated, used only to offer a catch-up projection. */
 export type Liability = { id: string; name: string; institution: string; balance: number; rate: number; monthlyPayment?: number; extraMonthly?: number; balanceAsOf?: string };
