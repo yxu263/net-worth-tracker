@@ -104,6 +104,15 @@ describe("net worth change breakdown", () => {
     expect(result.lines.map(line => line.label)).toEqual(["A0", "A1", "A2", "A3", "A4", "A5", "A6"]);
   });
 
+  it("names more accounts until the others add up to under 10% of all movement", () => {
+    const moves = [3_000, -2_000, 1_000, 1_000, 1_000, 600, -700, 600, 100, 100];
+    const accounts = moves.map((_, i) => ({ id: `b${i}`, name: `B${i}`, institution: "", type: "cash" as const, balance: 0, color: "" }));
+    const accountSnapshots = moves.flatMap((move, i) => [{ accountId: `b${i}`, date: "2026-01-01", balance: 10_000 }, { accountId: `b${i}`, date: "2026-02-01", balance: 10_000 + move }]);
+    const result = changeBreakdown({ accounts, liabilities: [], holdings: [], snapshots: [], accountSnapshots }, "all")!;
+    expect(result.lines).toHaveLength(8);
+    expect(result.lines[7]).toMatchObject({ label: "3 other accounts", value: 800 });
+  });
+
   it("asks about a same-day pair 1-3% apart and remembers the answer", () => {
     const sample = moving();
     sample.accountSnapshots = sample.accountSnapshots.map(row => row.accountId === "new" && row.date === "2026-02-03" ? { ...row, date: "2026-02-01", balance: 97_000 } : row);

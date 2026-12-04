@@ -10,8 +10,8 @@ export type ChangeBreakdown = { start: string; end: string; total: number; lines
 
 /** The biggest movers always listed by name. */
 export const MIN_NAMED = 5;
-/** Beyond those, accounts that moved at least this share of all movement are also named; the rest are grouped into "Other accounts". */
-export const MIN_SHARE = 0.1;
+/** Beyond those, the next-biggest movers are named until the accounts grouped into "Other accounts" add up to less than this share of all movement. */
+export const MAX_OTHERS_SHARE = 0.1;
 /** An unrecorded transfer is a fall in one account matched by a rise in another of at least this
  * size, within this share of each other, recorded no more than this many days apart. */
 export const TRANSFER_MIN = 500;
@@ -119,8 +119,11 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   changes.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 
   const gross = changes.reduce((sum, line) => sum + Math.abs(line.value), 0);
-  let named = changes.filter((line, index) => index < MIN_NAMED || Math.abs(line.value) >= gross * MIN_SHARE);
-  let rest = changes.slice(named.length);
+  let count = Math.min(MIN_NAMED, changes.length);
+  let others = changes.slice(count).reduce((sum, line) => sum + Math.abs(line.value), 0);
+  while (count < changes.length && others >= gross * MAX_OTHERS_SHARE) others -= Math.abs(changes[count++].value);
+  let named = changes.slice(0, count);
+  let rest = changes.slice(count);
   if (rest.length === 1) { named = changes; rest = []; }
   const lines = [...named];
   if (rest.length) {
