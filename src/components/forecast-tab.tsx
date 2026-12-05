@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { acceptsContributions, accountModel, amortize, payoffLabel, payoffMonths, projectAccountSeries } from "@/lib/forecast";
 import { simulateAssetRange } from "@/lib/monte-carlo";
+import { usePref } from "@/lib/prefs";
 import { tickerKey } from "@/lib/holdings";
 import { deflate } from "@/lib/inflation";
 import { type Account, type Liability, selfCompounding, type TrackerData } from "@/lib/types";
 import { accountTotal, money, safeNumber } from "@/lib/values";
 import { HelpHeading } from "@/components/help";
 
+const HORIZONS = [1, 3, 5, 10, 15, 20, 30];
+
 /** One forecast: asset accounts stack above the zero line, debts stack below it, sharing a horizon and axis. */
 export function Forecast({ data, real, inflation, setReal, setInflation }: { data: TrackerData; real: boolean; inflation: number; setReal: (real: boolean) => void; setInflation: (rate: number) => void }) {
-  const [years, setYears] = useState(10);
+  const [years, setYears] = usePref<number>("nwt-forecast-years", 10, value => HORIZONS.includes(value as number));
   const accounts = useMemo(() => Array.isArray(data.accounts) ? data.accounts : [], [data.accounts]);
   const holdings = useMemo(() => Array.isArray(data.holdings) ? data.holdings : [], [data.holdings]);
   const liabilities = useMemo(() => Array.isArray(data.liabilities) ? data.liabilities : [], [data.liabilities]);
@@ -73,7 +76,7 @@ export function Forecast({ data, real, inflation, setReal, setInflation }: { dat
         {hasRange && <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#dfe5e9] px-3 py-2"><input type="checkbox" checked={showRange} onChange={event => setShowRange(event.target.checked)} />Range</label>}
         <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#dfe5e9] px-3 py-2"><input type="checkbox" checked={real} onChange={event => setReal(event.target.checked)} />Today&apos;s dollars</label>
         <label className="flex items-center gap-2"><span className="text-[#718096]">Inflation</span><input aria-label="Assumed annual inflation (%)" type="number" step="0.1" min="0" max="20" defaultValue={inflation} key={inflation} onBlur={event => setInflation(Number(event.target.value))} onKeyDown={event => { if (event.key === "Enter") setInflation(Number((event.target as HTMLInputElement).value)); }} className="w-16 rounded-lg border border-[#dfe5e9] px-2 py-2 text-right" /><span className="text-[#718096]">%</span></label>
-        <label><span className="mr-2 text-[#718096]">Horizon</span><select aria-label="Forecast horizon" value={years} onChange={event => setYears(Number(event.target.value))} className="rounded-lg border border-[#dfe5e9] px-3 py-2">{[1, 3, 5, 10, 15, 20, 30].map(value => <option key={value} value={value}>{value} {value === 1 ? "year" : "years"}</option>)}</select></label>
+        <label><span className="mr-2 text-[#718096]">Horizon</span><select aria-label="Forecast horizon" value={years} onChange={event => setYears(Number(event.target.value))} className="rounded-lg border border-[#dfe5e9] px-3 py-2">{HORIZONS.map(value => <option key={value} value={value}>{value} {value === 1 ? "year" : "years"}</option>)}</select></label>
       </div>
     </div>
     {pickedAccounts.length === 0 && pickedDebts.length === 0 && <p className="mb-4 rounded-lg bg-[#f7f8fa] p-3 text-sm text-[#718096]">Select at least one account or debt below to show a projection.</p>}

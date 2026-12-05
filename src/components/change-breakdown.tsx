@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { usePref } from "@/lib/prefs";
 import { parseIsoLabel } from "@/lib/format";
 import type { ChangeBreakdown, PendingTransfer } from "@/lib/change-breakdown";
 import { money } from "@/lib/values";
@@ -9,9 +10,9 @@ export function ChangeBreakdownCard({ breakdown, real, decide }: { breakdown: Ch
   const ask = breakdown.pending[0];
   const largest = Math.max(...breakdown.lines.map(line => Math.abs(line.value)), 1);
   const signed = (value: number) => `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${money(Math.abs(value))}`;
-  const [open, setOpen] = useState(false);
-  useEffect(() => { setOpen(window.localStorage.getItem("nwt-show-changes") === "1"); }, []);
-  const toggle = () => setOpen(value => { window.localStorage.setItem("nwt-show-changes", value ? "0" : "1"); return !value; });
+  const [open, setOpen] = usePref<boolean>("nwt-changes-open", false, value => typeof value === "boolean");
+  useEffect(() => { window.localStorage.removeItem("nwt-show-changes"); }, []);
+  const toggle = () => setOpen(!open);
   return <section className="card mb-7 p-6">
     <div className={`${open ? "mb-4 " : ""}flex flex-wrap items-baseline justify-between gap-2`}>
       <HelpHeading title="What changed" help={<>The change in net worth between the first and last day of the chart&apos;s range, split by account. Each account and debt is compared on those two days and ranked by how much it moved, so large drops are listed just like large gains. The 5 biggest movers are always named, and more are named until the rest add up to less than 10% of all movement; the rest are summed into <em>Other accounts</em>, with how much of that went up and down. A debt that shrank adds to net worth. Money moved between your own accounts is left out, so a transfer doesn&apos;t show as one account gaining and another losing: transfers made with <em>Move funds</em> on the Accounts tab are excluded exactly, and a drop in one account matched by an equal rise (within 1%, at least $500, up to 3 days apart) in another is treated as a transfer too. If the two differ by 1&ndash;3% on the same day, the card asks once whether to count it. Accounts or debts first recorded inside the range count from zero and are marked <em>newly tracked</em>. If older net worth totals were saved without per-account detail, the difference shows as <em>Saved totals</em>.{real ? " Amounts are in today's dollars, like the chart." : ""}</>} />

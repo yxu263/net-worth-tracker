@@ -8,7 +8,8 @@ import { todayIso } from "@/lib/date";
 import { downloadFile } from "@/lib/export";
 import { basisLabel, marketLikelyOpen, priceText, today } from "@/lib/format";
 import { fetchRemote, uploadRemote } from "@/lib/github-sync";
-import { buildNetWorthSeries, withRangeStart, type RangeKey } from "@/lib/history";
+import { buildNetWorthSeries, rangeOptions, withRangeStart, type RangeKey } from "@/lib/history";
+import { usePref } from "@/lib/prefs";
 import { changeBreakdown, type PendingTransfer } from "@/lib/change-breakdown";
 import { ChangeBreakdownCard } from "@/components/change-breakdown";
 import { applyHoldingEdits, type HoldingDraft, id, parseJsonList, tickerKey } from "@/lib/holdings";
@@ -81,7 +82,7 @@ export default function Home() {
   const [tickerEdit, setTickerEdit] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [focusAccountId, setFocusAccountId] = useState<string | null>(null);
-  const [chartRange, setChartRange] = useState<RangeKey>("30d");
+  const [chartRange, setChartRange] = usePref<RangeKey>("nwt-chart-range", "30d", value => rangeOptions.some(option => option.key === value));
   const [pricing, setPricing] = useState(false);
   const autoPricedRef = useRef(false);
   const lastSyncAtRef = useRef(0);
