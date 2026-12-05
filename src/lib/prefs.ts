@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** A view setting remembered on this device. It is read after mount so the static HTML always renders the default first. */
-export function usePref<T extends string | number | boolean>(key: string, initial: T, isValid: (value: unknown) => boolean): [T, (value: T) => void] {
+export function usePref<T>(key: string, initial: T, isValid: (value: unknown) => boolean): [T, (value: T) => void] {
   const [value, setValue] = useState<T>(initial);
   useEffect(() => {
     try {

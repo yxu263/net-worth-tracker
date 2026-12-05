@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import type { AllocationItem } from "@/lib/allocation";
 import { markDeleted, markRevived, mergeData, normalizeTrackerData, parseEnvelope, toEnvelope } from "@/lib/backup";
@@ -8,9 +8,9 @@ import { todayIso } from "@/lib/date";
 import { downloadFile } from "@/lib/export";
 import { basisLabel, marketLikelyOpen, priceText, today } from "@/lib/format";
 import { fetchRemote, uploadRemote } from "@/lib/github-sync";
-import { buildNetWorthSeries, rangeOptions, withRangeStart, type RangeKey } from "@/lib/history";
+import { buildNetWorthSeries, isRangeKey, previousWindow, rangeWindow, withWindowEdges, yearOptions, type CustomRange, type NetWorthPoint, type RangeKey } from "@/lib/history";
 import { usePref } from "@/lib/prefs";
-import { changeBreakdown, type PendingTransfer } from "@/lib/change-breakdown";
+import { changeBreakdown, compareBreakdown, type PendingTransfer } from "@/lib/change-breakdown";
 import { ChangeBreakdownCard } from "@/components/change-breakdown";
 import { applyHoldingEdits, type HoldingDraft, id, parseJsonList, tickerKey } from "@/lib/holdings";
 import { cpiLastMonth, inTodaysDollars } from "@/lib/inflation";
@@ -29,7 +29,7 @@ import { Forecast } from "@/components/forecast-tab";
 import { AccountForm, HoldingForm, LiabilityForm, MoveFundsForm, TickerForm } from "@/components/forms";
 import GoalsTab from "@/components/goals-tab";
 import { Holdings } from "@/components/holdings-tab";
-import NetWorthChart from "@/components/net-worth-chart";
+import NetWorthChart, { type ChartView } from "@/components/net-worth-chart";
 import RestorePanel from "@/components/restore-panel";
 import SettingsForm from "@/components/settings-form";
 import { Metric, Modal } from "@/components/ui";
@@ -82,7 +82,17 @@ export default function Home() {
   const [tickerEdit, setTickerEdit] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [focusAccountId, setFocusAccountId] = useState<string | null>(null);
-  const [chartRange, setChartRange] = usePref<RangeKey>("nwt-chart-range", "30d", value => rangeOptions.some(option => option.key === value));
+  const [chartRange, setChartRange] = usePref<RangeKey>("nwt-chart-range", "30d", isRangeKey);
+  const [chartCustom, setChartCustom] = usePref<CustomRange | null>("nwt-chart-custom", null, value => value === null || typeof value === "object" && typeof (value as CustomRange).from === "string" && typeof (value as CustomRange).to === "string");
+  const [chartCompare, setChartCompare] = usePref<boolean>("nwt-chart-compare", false, value => typeof value === "boolean");
+  const [chartAsChange, setChartAsChange] = usePref<boolean>("nwt-chart-as-change", true, value => typeof value === "boolean");
+  const chartView: ChartView = { range: chartRange, custom: chartCustom, compare: chartCompare, asChange: chartAsChange };
+  function changeChartView(patch: Partial<ChartView>) {
+    if (patch.range !== undefined) setChartRange(patch.range);
+    if (patch.custom !== undefined) setChartCustom(patch.custom);
+    if (patch.compare !== undefined) setChartCompare(patch.compare);
+    if (patch.asChange !== undefined) setChartAsChange(patch.asChange);
+  }
   const [pricing, setPricing] = useState(false);
   const autoPricedRef = useRef(false);
   const lastSyncAtRef = useRef(0);
@@ -326,7 +336,25 @@ export default function Home() {
   const inflation = safeNumber(data.inflationRate, DEFAULT_INFLATION);
   /** Restates history in today's purchasing power using published CPI-U. */
   const inReal = useMemo(() => (series: typeof netWorthSeries) => real ? series.map(point => ({ ...point, value: inTodaysDollars(point.value, point.date, dayStamp, inflation) })) : series, [real, dayStamp, inflation]);
-  const breakdown = useMemo(() => changeBreakdown(data, chartRange, real ? (value, date) => inTodaysDollars(value, date, dayStamp, inflation) : undefined), [data, chartRange, real, dayStamp, inflation]);
+  /** The chart window and the period it is compared against, both ending relative to the series' latest record. */
+  const windowsFor = useCallback((series: NetWorthPoint[]) => {
+    const last = series[series.length - 1]?.date;
+    if (!last) return null;
+    const current = rangeWindow(chartRange, last, chartCustom);
+    return { current, previous: chartCompare ? previousWindow(chartRange, current) : null };
+  }, [chartRange, chartCustom, chartCompare]);
+  const netWorthWindows = useMemo(() => windowsFor(netWorthSeries), [windowsFor, netWorthSeries]);
+  const accountWindows = useMemo(() => windowsFor(accountSeries), [windowsFor, accountSeries]);
+  const chartYears = useMemo(() => yearOptions(netWorthSeries[0]?.date, netWorthSeries[netWorthSeries.length - 1]?.date), [netWorthSeries]);
+  // Carried balances go on both windows' edges before converting, so they are valued on those dates.
+  const chartSeries = (series: NetWorthPoint[], windows: typeof netWorthWindows) => inReal(withWindowEdges(withWindowEdges(series, windows?.current ?? null), windows?.previous ?? null));
+  const breakdown = useMemo(() => {
+    if (!netWorthWindows) return null;
+    const convert = real ? (value: number, date: string) => inTodaysDollars(value, date, dayStamp, inflation) : undefined;
+    const single = changeBreakdown(data, netWorthWindows.current, convert);
+    const comparison = netWorthWindows.previous ? compareBreakdown(data, netWorthWindows.current, netWorthWindows.previous, convert) : null;
+    return single ? { single, comparison } : null;
+  }, [data, netWorthWindows, real, dayStamp, inflation]);
   const chartNote = real ? `in today's dollars (CPI-U to ${cpiLastMonth()})` : undefined;
   const realToggle = <label title="Show past values in today's purchasing power, using the official US consumer price index" className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#dfe5e9] px-3 py-2 text-sm"><input type="checkbox" checked={real} onChange={event => toggleReal(event.target.checked)} />Today&apos;s dollars</label>;
   const importConflicts = useMemo(() => folderPreview ? findImportConflicts(folderPreview.rows, data.accountSnapshots ?? []) : null, [folderPreview, data.accountSnapshots]);
@@ -584,8 +612,8 @@ export default function Home() {
   return <main className="min-h-screen">
     <header className="border-b border-[#e7ebef] bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5"><div className="flex min-w-0 items-center gap-3"><div className="shrink-0 rounded-xl bg-[#17212b] p-2 text-white"><TrendingUp size={20} /></div><div className="min-w-0"><div className="truncate text-base font-bold sm:text-lg">Net Worth Tracker</div><div className="hidden text-xs text-[#718096] sm:block">Your private wealth dashboard</div></div></div><div className="flex shrink-0 items-center gap-1 text-sm text-[#718096] sm:gap-2"><span title={savedToday ? `Today's figures are recorded in your history (${dayStamp})` : "History is recorded automatically once your accounts load"} className="hidden items-center gap-2 rounded-lg px-3 py-2 text-xs md:flex"><span className={`h-2 w-2 rounded-full ${savedToday ? "bg-[#66c9a0]" : "bg-[#d7dde3]"}`} />{savedToday ? "History saved today" : "Saving history…"}</span><button onClick={() => setPanel("settings")} title={syncInfo.error ?? syncInfo.detail ?? "Sync settings"} aria-label={`Sync: ${syncInfo.text}`} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[#f7f8fa] sm:px-3"><span className={`h-2 w-2 shrink-0 rounded-full ${syncInfo.kind === "ok" ? "bg-[#66c9a0]" : syncInfo.kind === "err" ? "bg-[#e07a6f]" : syncInfo.kind === "warn" || syncInfo.kind === "busy" ? "bg-[#e8c98f]" : "bg-[#d7dde3]"}`} /><span className="hidden sm:inline">{syncInfo.text}</span></button><DataMenu importFolder={importAccountHistory} importHistoryFiles={importAccountHistory} importPositions={importCsv} importBackup={importBackup} openExport={() => setPanel("export")} openRestore={() => setPanel("restore")} downloadTemplate={() => downloadFile("account-history-template.csv", "Date,Balance,Account\n2026-01-31,8420,checking\n", "text/csv")} openSettings={() => setPanel("settings")} /></div></div></header>
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8"><div className="mb-6"><p className="mb-1 text-sm text-[#718096]">{greeting()}</p><h1 className="text-3xl font-bold tracking-tight">Your net worth</h1></div>
-      <div className="mb-7 grid items-start gap-4 md:grid-cols-3"><div className="md:col-span-2 min-w-0">{focusAccount ? <NetWorthChart key={focusAccount.id} series={inReal(withRangeStart(accountSeries, chartRange))} range={chartRange} onRangeChange={setChartRange} label={focusIsDebt ? `${focusAccount.name} owed` : focusAccount.name} goodWhenDown={focusIsDebt} onBack={() => setFocusAccountId(null)} note={chartNote} actions={realToggle} /> : <NetWorthChart series={inReal(withRangeStart(netWorthSeries, chartRange))} range={chartRange} onRangeChange={setChartRange} note={chartNote} actions={realToggle} />}</div><div className="card p-6"><p className="text-sm text-[#718096]">Assets minus liabilities</p><div className="mt-5 space-y-4"><Metric label="Total assets" value={money(assets)} color="#66c9a0" /><Metric label="Total liabilities" value={money(debts)} color="#ee9b8c" /></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-[#f0f2f4]"><div className="bar h-full" style={{ width: `${Math.min(100, assets / Math.max(1, assets + debts) * 100)}%` }} /></div></div></div>
-      {!focusAccount && breakdown && <ChangeBreakdownCard breakdown={breakdown} real={real} decide={decideTransfer} />}
+      <div className="mb-7 grid items-start gap-4 md:grid-cols-3"><div className="md:col-span-2 min-w-0">{focusAccount ? <NetWorthChart key={focusAccount.id} series={chartSeries(accountSeries, accountWindows)} view={chartView} onViewChange={changeChartView} window={accountWindows?.current ?? { start: null, end: "" }} previous={accountWindows?.previous ?? null} years={chartYears} label={focusIsDebt ? `${focusAccount.name} owed` : focusAccount.name} goodWhenDown={focusIsDebt} onBack={() => setFocusAccountId(null)} note={chartNote} actions={realToggle} /> : <NetWorthChart series={chartSeries(netWorthSeries, netWorthWindows)} view={chartView} onViewChange={changeChartView} window={netWorthWindows?.current ?? { start: null, end: "" }} previous={netWorthWindows?.previous ?? null} years={chartYears} note={chartNote} actions={realToggle} />}</div><div className="card p-6"><p className="text-sm text-[#718096]">Assets minus liabilities</p><div className="mt-5 space-y-4"><Metric label="Total assets" value={money(assets)} color="#66c9a0" /><Metric label="Total liabilities" value={money(debts)} color="#ee9b8c" /></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-[#f0f2f4]"><div className="bar h-full" style={{ width: `${Math.min(100, assets / Math.max(1, assets + debts) * 100)}%` }} /></div></div></div>
+      {!focusAccount && breakdown && <ChangeBreakdownCard breakdown={breakdown.single} comparison={breakdown.comparison} comparing={chartCompare && !!netWorthWindows?.previous} real={real} decide={decideTransfer} />}
       {loadFailed && <div className="mb-6 rounded-xl border border-[#e0a3a0] bg-[#fdecea] p-4 text-sm"><p className="font-semibold text-[#8a2f2a]">Saved data could not be read</p><p className="mt-1 text-[#8a2f2a]">The demo dataset is shown below and <strong>nothing will be saved</strong> until this is resolved, so your stored data is left intact. The unreadable copy was preserved under the <code>nest-egg-data.corrupt</code> browser key. Re-import from your data folder to rebuild.</p></div>}
       <nav className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-white p-1 shadow-sm">{([["accounts", "Accounts & debts"], ["holdings", "Holdings"], ["allocation", "Allocation"], ["forecast", "Forecast"], ["goals", "Goals"]] as const).map(([value, label]) => <button key={value} onClick={() => setTab(value)} className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium ${tab === value ? "tab-active" : "tab"}`}>{label}</button>)}</nav>
       {tab === "accounts" && <Accounts data={data} assets={assets} open={(kind, item) => { setModal(kind); setEditing(item ?? null); }} remove={remove} focus={focusOnAccount} focusedId={focusAccountId} catchUp={catchUpLiability} confirm={confirmBalance} move={() => { setModal("transfer"); setEditing(null); }} />}

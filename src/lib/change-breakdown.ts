@@ -1,5 +1,5 @@
 import { parseIso } from "./date";
-import { buildNetWorthSeries, sliceSeries, type RangeKey } from "./history";
+import { buildNetWorthSeries, rangeWindow, sliceWindow, type DateWindow, type RangeKey } from "./history";
 import type { TrackerData } from "./types";
 import { money, safeNumber } from "./values";
 
@@ -7,6 +7,11 @@ export type ChangeLine = { key: string; label: string; value: number; note?: str
 /** A fall and a same-day rise that are close but not close enough to count without asking. Amounts are nominal. */
 export type PendingTransfer = { fromId: string; toId: string; fromName: string; toName: string; date: string; out: number; in: number };
 export type ChangeBreakdown = { start: string; end: string; total: number; lines: ChangeLine[]; moved: number; recorded: number; detected: number; pending: PendingTransfer[] };
+/** One account in a two-period comparison; null means the account had no balance in that period. */
+export type CompareLine = { key: string; label: string; note?: string; value: number | null; previous: number | null };
+export type PeriodSummary = { start: string; end: string; total: number; moved: number };
+export type ChangeComparison = { current: PeriodSummary; previous: PeriodSummary; lines: CompareLine[]; pending: PendingTransfer[] };
+type PeriodChanges = PeriodSummary & { changes: ChangeLine[]; gap: number; recorded: number; detected: number; pending: PendingTransfer[]; present: Set<string> };
 
 /** The biggest movers always listed by name. */
 export const MIN_NAMED = 5;
@@ -37,8 +42,81 @@ export const TRANSFER_ASK = 0.03;
  * `convert` (today's dollars, when on) is applied to every balance, so the card always
  * matches the change shown on the chart.
  */
-export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (value: number, date: string) => number = value => value): ChangeBreakdown | null {
-  const points = sliceSeries(buildNetWorthSeries(data.accountSnapshots ?? [], data.snapshots ?? []), range);
+export function changeBreakdown(data: TrackerData, range: RangeKey | DateWindow, convert: Convert = value => value): ChangeBreakdown | null {
+  const period = periodChanges(data, range, convert);
+  if (!period) return null;
+  const { changes } = period;
+  const count = namedCount(changes.map(line => Math.abs(line.value)));
+  const named = changes.slice(0, count);
+  const rest = changes.slice(count);
+  const lines = [...named];
+  if (rest.length) {
+    const up = rest.filter(line => line.value > 0).reduce((sum, line) => sum + line.value, 0);
+    const down = rest.filter(line => line.value < 0).reduce((sum, line) => sum + line.value, 0);
+    lines.push({ key: "others", label: `${rest.length} other accounts`, value: up + down, note: upDown(up, down) });
+  }
+  if (Math.abs(period.gap) >= 0.5) lines.push(savedLine(period.gap));
+  return { start: period.start, end: period.end, total: period.total, lines, moved: period.moved, recorded: period.recorded, detected: period.detected, pending: period.pending };
+}
+
+/**
+ * The same per-account split for two periods side by side, e.g. this year to date and the same
+ * days last year. Accounts are ranked by the bigger of their two changes and grouped with the
+ * same rule as a single period, so an account that moved a lot in either period is named.
+ * Each period leaves out its own transfers.
+ */
+export function compareBreakdown(data: TrackerData, current: DateWindow, previous: DateWindow, convert: Convert = value => value): ChangeComparison | null {
+  const now = periodChanges(data, current, convert);
+  const before = periodChanges(data, previous, convert);
+  if (!now || !before) return null;
+  const valueOf = (period: PeriodChanges, key: string) => {
+    const line = period.changes.find(item => item.key === key);
+    return line ? line.value : period.present.has(key.slice("account:".length)) ? 0 : null;
+  };
+  const keys = [...new Set([...now.changes, ...before.changes].map(line => line.key))];
+  const rows: CompareLine[] = keys.map(key => {
+    const line = now.changes.find(item => item.key === key) ?? before.changes.find(item => item.key === key)!;
+    return { key, label: line.label, note: now.changes.find(item => item.key === key)?.note, value: valueOf(now, key), previous: valueOf(before, key) };
+  });
+  const weight = (row: CompareLine) => Math.max(Math.abs(row.value ?? 0), Math.abs(row.previous ?? 0));
+  rows.sort((a, b) => weight(b) - weight(a));
+  const count = namedCount(rows.map(weight));
+  const lines = rows.slice(0, count);
+  const rest = rows.slice(count);
+  if (rest.length) {
+    const up = rest.reduce((sum, row) => sum + Math.max(0, row.value ?? 0), 0);
+    const down = rest.reduce((sum, row) => sum + Math.min(0, row.value ?? 0), 0);
+    lines.push({ key: "others", label: `${rest.length} other accounts`, note: upDown(up, down) || undefined, value: up + down, previous: rest.reduce((sum, row) => sum + (row.previous ?? 0), 0) });
+  }
+  if (Math.abs(now.gap) >= 0.5 || Math.abs(before.gap) >= 0.5) {
+    const saved = savedLine(now.gap);
+    lines.push({ key: saved.key, label: saved.label, note: saved.note, value: now.gap, previous: before.gap });
+  }
+  const summary = (period: PeriodChanges): PeriodSummary => ({ start: period.start, end: period.end, total: period.total, moved: period.moved });
+  const seen = new Set<string>();
+  const pending = [...now.pending, ...before.pending].filter(item => { const key = `${item.fromId}|${item.toId}|${item.date}`; if (seen.has(key)) return false; seen.add(key); return true; });
+  return { current: summary(now), previous: summary(before), lines, pending };
+}
+
+type Convert = (value: number, date: string) => number;
+const upDown = (up: number, down: number) => [up ? `+${money(up)} up` : "", down ? `\u2212${money(-down)} down` : ""].filter(Boolean).join(", ");
+const savedLine = (gap: number): ChangeLine => ({ key: "saved", label: "Saved totals", value: gap, note: "difference from net worth totals saved without account detail" });
+
+/** How many of the movers (sorted biggest first) to name: at least MIN_NAMED, then more until the rest are under MAX_OTHERS_SHARE of all movement. A lone leftover is named too. */
+function namedCount(weights: number[]) {
+  const gross = weights.reduce((sum, value) => sum + value, 0);
+  let count = Math.min(MIN_NAMED, weights.length);
+  let others = weights.slice(count).reduce((sum, value) => sum + value, 0);
+  while (count < weights.length && others >= gross * MAX_OTHERS_SHARE) others -= weights[count++];
+  return weights.length - count === 1 ? weights.length : count;
+}
+
+/** Every account's change over one window, transfers left out, sorted biggest first and not yet grouped. */
+function periodChanges(data: TrackerData, range: RangeKey | DateWindow, convert: Convert): PeriodChanges | null {
+  const series = buildNetWorthSeries(data.accountSnapshots ?? [], data.snapshots ?? []);
+  if (!series.length) return null;
+  const window = typeof range === "string" ? rangeWindow(range, series[series.length - 1].date) : range;
+  const points = sliceWindow(series, window);
   if (points.length < 2) return null;
   const start = points[0].date;
   const anchor = points[points.length - 1].date;
@@ -118,24 +196,8 @@ export function changeBreakdown(data: TrackerData, range: RangeKey, convert: (va
   }
   changes.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 
-  const gross = changes.reduce((sum, line) => sum + Math.abs(line.value), 0);
-  let count = Math.min(MIN_NAMED, changes.length);
-  let others = changes.slice(count).reduce((sum, line) => sum + Math.abs(line.value), 0);
-  while (count < changes.length && others >= gross * MAX_OTHERS_SHARE) others -= Math.abs(changes[count++].value);
-  let named = changes.slice(0, count);
-  let rest = changes.slice(count);
-  if (rest.length === 1) { named = changes; rest = []; }
-  const lines = [...named];
-  if (rest.length) {
-    const up = rest.filter(line => line.value > 0).reduce((sum, line) => sum + line.value, 0);
-    const down = rest.filter(line => line.value < 0).reduce((sum, line) => sum + line.value, 0);
-    const parts = [up ? `+${money(up)} up` : "", down ? `\u2212${money(-down)} down` : ""].filter(Boolean);
-    lines.push({ key: "others", label: `${rest.length} other accounts`, value: up + down, note: parts.join(", ") });
-  }
-
   const total = convert(points[points.length - 1].value, anchor) - convert(points[0].value, start);
   const gap = total - changes.reduce((sum, line) => sum + line.value, 0);
-  if (Math.abs(gap) >= 0.5) lines.push({ key: "saved", label: "Saved totals", value: gap, note: "difference from net worth totals saved without account detail" });
   const movedTotal = [...moved.values()].reduce((sum, value) => sum + Math.max(0, value), 0);
-  return { start, end: anchor, total, lines, moved: movedTotal, recorded, detected, pending };
+  return { start, end: anchor, total, changes, gap, moved: movedTotal, recorded, detected, pending, present: new Set(byId.keys()) };
 }
