@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareBreakdown } from "@/lib/change-breakdown";
-import { buildNetWorthSeries, isRangeKey, previousWindow, rangeWindow, sliceWindow, yearOptions } from "@/lib/history";
+import { dateRangeLabel } from "@/lib/format";
+import { buildNetWorthSeries, isRangeKey, periodLabels, previousWindow, rangeWindow, sliceWindow, yearOptions } from "@/lib/history";
 import type { TrackerData } from "@/lib/types";
 
 describe("chart windows", () => {
@@ -49,5 +50,15 @@ describe("change comparison", () => {
     expect(result.current.total).toBe(3_500);
     expect(result.previous.total).toBe(2_000);
     expect(result.lines.map(line => [line.label, line.value, line.previous])).toEqual([["New", 4_000, null], ["IRA", -500, 2_000]]);
+  });
+});
+
+describe("period labels", () => {
+  it("names calendar years and to-date periods, and formats ranges compactly", () => {
+    expect(periodLabels("y2025", { start: "2024-01-01", end: "2024-12-31" })).toEqual({ current: "2025", previous: "2024" });
+    expect(periodLabels("ytd", { start: "2025-01-01", end: "2025-06-15" })).toEqual({ current: "This year", previous: "Last year" });
+    expect(periodLabels("90d", null)).toEqual({ current: "This period", previous: "Previous" });
+    expect(dateRangeLabel("2025-01-01", "2025-12-31")).toBe("Jan 1 \u2013 Dec 31, 2025");
+    expect(dateRangeLabel("2025-12-04", "2026-03-01")).toBe("Dec 4, 2025 \u2013 Mar 1, 2026");
   });
 });

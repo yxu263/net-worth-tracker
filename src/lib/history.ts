@@ -170,3 +170,10 @@ export function sliceSeries(series: NetWorthPoint[], range: RangeKey, custom?: C
   if (!series.length) return series;
   return sliceWindow(series, rangeWindow(range, series[series.length - 1].date, custom));
 }
+/** Short names for the two compared periods: the years for a calendar year, otherwise relative names. */
+export function periodLabels(range: RangeKey, previous: DateWindow | null): { current: string; previous: string } {
+  if (isYear(range) && previous?.start) return { current: range.slice(1), previous: previous.start.slice(0, 4) };
+  if (range === "ytd") return { current: "This year", previous: "Last year" };
+  if (range === "mtd") return { current: "This month", previous: "Last month" };
+  return { current: "This period", previous: "Previous" };
+}

@@ -22,3 +22,8 @@ export const parseIsoLabel = (date: string) => parseIso(date).toLocaleDateString
 /** Trims floating-point noise from summed share counts. */
 export const qty = (value: number) => Number(value.toFixed(6)).toLocaleString(undefined, { maximumFractionDigits: 6 });
 export const priceAmount = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value);
+/** "Jan 1 – Dec 31, 2025", or "Dec 4, 2025 – Mar 1, 2026" when the years differ. */
+export function dateRangeLabel(start: string, end: string) {
+  const day = (date: string, withYear: boolean) => parseIso(date).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear ? { year: "numeric" } : {}) });
+  return `${day(start, start.slice(0, 4) !== end.slice(0, 4))} \u2013 ${day(end, true)}`;
+}
